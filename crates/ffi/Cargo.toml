@@ -1,0 +1,23 @@
+[package]
+name = "software-licensing-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "software_licensing"
+crate-type = ["cdylib"]
+
+[package.metadata.c-bindings]
+module = "CSoftwareLicensing"
+generated = true
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+software-licensing.workspace = true
+software-licensing-windows.workspace = true
+zeroize.workspace = true

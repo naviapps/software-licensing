@@ -1,0 +1,24 @@
+name: SDK checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to check
+        type: choice
+        default: all
+        options: [all, macos, windows]
+permissions:
+  contents: read
+concurrency:
+  group: sdk-${{ github.event_name == 'push' && github.run_id || github.ref }}-${{ inputs.platform || 'all' }}
+  cancel-in-progress: true
+jobs:
+  check:
+    uses: naviapps/sdk-tooling/.github/workflows/check-sdk.yml@main
+    with:
+      platform: ${{ inputs.platform || 'all' }}
+      windows: bindings

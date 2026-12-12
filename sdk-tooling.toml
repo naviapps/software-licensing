@@ -1,0 +1,47 @@
+[[native.artifacts]]
+id = "sdk"
+symbol_prefix = "software_licensing_"
+minimum_macos = "26.0"
+
+[checks.swift]
+executable = "CoreLifecycleConsumer"
+inputs = ["Package.swift", "Sources", "Artifacts", "ThirdParty", "LICENSE"]
+
+[checks.rust_c]
+git_url = "https://github.com/naviapps/software-licensing.git"
+rust_packages = ["software-licensing"]
+
+[checks.rust_c.c]
+framework = "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework"
+header = "software_licensing.h"
+
+[checks.windows_bindings]
+packages = ["software-licensing-ffi"]
+projects = ["bindings/dotnet/tests/SoftwareLicensing.Tests/SoftwareLicensing.Tests.csproj"]
+
+[checks.nuget]
+package_id = "NaviApps.SoftwareLicensing"
+fixtures = ["fixtures/consumers/dotnet/Program.cs"]
+windows_x64 = true
+
+[distribution.macos]
+commands = [
+  ["make", "check-distribution", "test-installed-consumers"],
+]
+
+[distribution.windows]
+commands = [
+  ["rustup", "install", "--no-self-update"],
+  ["sdk-tooling", "python", "-m", "unittest", "discover", "-s", "distribution/tests"],
+  [
+    "sdk-tooling",
+    "windows",
+    "--driver-prepares-headers",
+    "distribution/verify_windows.py",
+    "--native-aot",
+    "--export-native",
+  ],
+]
+
+[distribution.nuget]
+native = true
