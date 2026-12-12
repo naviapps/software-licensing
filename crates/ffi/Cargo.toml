@@ -15,6 +15,9 @@ crate-type = ["cdylib"]
 module = "CSoftwareLicensing"
 generated = true
 
+[package.metadata.xcframework]
+bundle-identifier = "com.naviapps.native.CSoftwareLicensing"
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

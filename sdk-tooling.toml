@@ -1,3 +1,6 @@
+[tooling]
+revision = "7b44c065540638a0e67516fe9277bb5252b643fe"
+
 [[native.artifacts]]
 id = "sdk"
 symbol_prefix = "software_licensing_"
@@ -15,32 +18,16 @@ rust_packages = ["software-licensing"]
 framework = "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework"
 header = "software_licensing.h"
 
-[checks.windows_bindings]
-packages = ["software-licensing-ffi"]
-projects = ["bindings/dotnet/tests/SoftwareLicensing.Tests/SoftwareLicensing.Tests.csproj"]
-
-[checks.nuget]
-package_id = "NaviApps.SoftwareLicensing"
-fixtures = ["fixtures/consumers/dotnet/Program.cs"]
-windows_x64 = true
-
 [distribution.macos]
 commands = [
-  ["make", "check-distribution", "test-installed-consumers"],
+  ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
+  ["cargo", "fetch", "--locked"],
+  ["make", "check-distribution"],
 ]
 
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
   ["sdk-tooling", "python", "-m", "unittest", "discover", "-s", "distribution/tests"],
-  [
-    "sdk-tooling",
-    "windows",
-    "distribution/verify_windows.py",
-    "--native-aot",
-    "--export-native",
-  ],
+  ["sdk-tooling", "windows", "distribution/verify_windows.py"],
 ]
-
-[distribution.nuget]
-native = true

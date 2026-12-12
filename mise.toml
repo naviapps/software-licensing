@@ -1,7 +1,9 @@
+min_version = "2026.10.15"
+
 [settings]
 # Keep the pinned Python ahead of the system copy inside Make recipes.
 activate_aggressive = true
-idiomatic_version_file_enable_tools = ["rust", "dotnet"]
+idiomatic_version_file_enable_tools = ["rust"]
 
 [tools]
 python = "3.15.2"
@@ -14,4 +16,11 @@ uv = "0.13.10"
 "github:bnjbvr/cargo-machete" = { version = "0.10.1", platforms.windows-arm64.asset_pattern = "*-x86_64-pc-windows-msvc.tar.gz" }
 
 [tasks.sdk-tooling]
-run = "uvx --from git+https://github.com/naviapps/sdk-tooling.git@07dcc75cfbc97009e978cd168697b521d2aa3753 sdk-tooling"
+run = """
+{%- set revision = read_toml(path='sdk-tooling.toml')['tooling']['revision'] -%}
+{%- if revision is matching(pat='^[0-9a-f]{40}$') -%}
+uvx --from git+https://github.com/naviapps/sdk-tooling.git@{{ revision }} sdk-tooling
+{%- else -%}
+python -c "raise SystemExit('Declare a full lowercase SDK Tooling SHA in sdk-tooling.toml')"
+{%- endif -%}
+"""

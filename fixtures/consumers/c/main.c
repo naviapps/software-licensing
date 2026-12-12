@@ -1,4 +1,8 @@
+#ifdef _WIN32
+#include "software_licensing.h"
+#else
 #include <CSoftwareLicensing/software_licensing.h>
+#endif
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>

@@ -2,41 +2,39 @@
 
 Reusable licensing SDK for native applications. Rust owns license values,
 operation admission, validation decisions, offline grace, persistence transactions,
-and callback result mapping. Swift and .NET execute native effects. Host apps
-own product scope, commercial policy, UI and secure-storage namespaces.
+and callback result mapping. The Swift manager executes native effects. Rust and
+C hosts drive the effects explicitly. Host apps own product scope, commercial
+policy, UI and secure-storage namespaces.
 
-Start with [SwiftPM installation](#swiftpm-installation),
-[Rust and C installation](#rust-and-c-installation), or the
-[.NET package guide](bindings/dotnet/README.md). The
-[storage and recovery contract](#storage-and-recovery) applies to every binding.
+Start with [SwiftPM installation](#swiftpm-installation) or
+[Rust and C installation](#rust-and-c-installation). The
+[storage and recovery contract](#storage-and-recovery) applies to every interface.
 Maintainers use [build and acceptance](#build-and-acceptance) and
 [development tooling](#development-tooling).
 
 ## Layout
 
-| Path                                             | Contents                                   |
-| ------------------------------------------------ | ------------------------------------------ |
-| `crates/`                                        | Rust implementation and C ABI declarations |
-| `crates/ffi/tests/c/`                            | C ABI tests                                |
-| `Sources/`, `Tests/`                             | Swift bindings and tests                   |
-| `bindings/dotnet/src/<project>/`                 | Named .NET source projects                 |
-| `bindings/dotnet/tests/SoftwareLicensing.Tests/` | .NET test project and fixtures             |
-| `fixtures/consumers/`                            | Independent SDK clients                    |
-| `distribution/`                                  | SDK-specific package checks                |
-| `Artifacts/`, `ThirdParty/`                      | Native packages and upstream notices       |
+| Path                        | Contents                                   |
+| --------------------------- | ------------------------------------------ |
+| `crates/`                   | Rust implementation and C ABI declarations |
+| `crates/ffi/tests/c/`       | C ABI tests                                |
+| `Sources/`, `Tests/`        | Swift bindings and tests                   |
+| `fixtures/consumers/`       | Independent SDK clients                    |
+| `distribution/`             | Native acceptance drivers                  |
+| `Artifacts/`, `ThirdParty/` | Generated frameworks and upstream notices  |
 
 ## Products
 
-| Component              | Swift                                            | Rust                         | .NET                         |
-| ---------------------- | ------------------------------------------------ | ---------------------------- | ---------------------------- |
-| Lifecycle and recovery | `SoftwareLicensing`                              | `software-licensing`         | `NaviApps.SoftwareLicensing` |
-| Native access callback | `CallbackLicenseProvider` in `SoftwareLicensing` | Core callback mapper         | `CallbackLicenseProvider`    |
-| Secure storage         | `SoftwareLicensingKeychain`                      | `software-licensing-windows` | `WindowsLicenseStorage`      |
+| Component              | Swift                                            | Rust                         |
+| ---------------------- | ------------------------------------------------ | ---------------------------- |
+| Lifecycle and recovery | `SoftwareLicensing`                              | `software-licensing`         |
+| Native access callback | `CallbackLicenseProvider` in `SoftwareLicensing` | Core callback mapper         |
+| Secure storage         | `SoftwareLicensingKeychain`                      | `software-licensing-windows` |
 
 The base exposes only lifecycle, secure storage and host-owned callback behavior.
 Its Rust/C runtime has no vendor codecs or HTTP dependencies. Vendor providers
-live in independent packages and binaries; they implement the public
-`LicenseProvider` / `ILicenseProvider` port using the public Codable / JSON values.
+live in independent packages and binaries. Swift providers implement
+`LicenseProvider`. Native providers use the public JSON values.
 Native vendor frameworks remain configured by the host.
 The SDK does not implement checkout, billing, merchant APIs or license issuance.
 
@@ -44,13 +42,22 @@ The SDK does not implement checkout, billing, merchant APIs or license issuance.
 
 - Swift 6.3 and macOS 26 or later. The universal framework supports ARM64 and Intel.
 - Rust. Use the toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
-- .NET 10. One NuGet package supplies `osx-arm64`, `osx-x64` and `win-x64`.
-  Use x64 .NET under emulation on Windows 11 ARM64 (build 26100 or later).
 
 ## SwiftPM installation
 
-Create an empty `MyApp` directory and save the following as `Package.swift`.
-Replace the placeholder with a published full 40-character Git commit revision.
+Check out the published SDK revision in a `software-licensing` directory.
+With Xcode providing Swift 6.3 and the macOS 26 SDK or later, build its native
+framework from the SDK directory:
+
+```sh
+mise trust mise.toml
+mise install
+mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
+mise exec -- cargo fetch --locked
+mise exec -- make prepare-native
+```
+
+Create a sibling `MyApp` directory and save the following as `Package.swift`.
 
 ```swift
 // swift-tools-version: 6.3
@@ -60,9 +67,7 @@ let package = Package(
   name: "MyApp",
   platforms: [.macOS(.v26)],
   dependencies: [
-    .package(
-      url: "https://github.com/naviapps/software-licensing.git",
-      revision: "<published-full-40-character-commit-revision>"),
+    .package(path: "../software-licensing"),
   ],
   targets: [
     .executableTarget(
@@ -78,12 +83,9 @@ let package = Package(
 For a first run, save the [standalone Swift example][swift-consumer] from the
 selected revision as `Sources/MyApp/Consumer.swift` in your package, then run
 `swift run MyApp` from the package directory. The example exercises the public
-lifecycle with in-memory storage and synthetic access checks. It constructs the Keychain adapter
-without reading or writing a Keychain item. This is the same client exercised
-by the SDK's external consumer check.
-
-SwiftPM uses the checked-in native framework; ordinary Swift consumers do not
-run the SDK's Rust, .NET or Python development tools.
+lifecycle with in-memory storage and synthetic access checks. It constructs the
+Keychain adapter without reading or writing a Keychain item. The SDK tests this
+same client against the prepared framework.
 
 [swift-consumer]: fixtures/consumers/swift/Sources/CoreLifecycleConsumer/Consumer.swift
 
@@ -126,14 +128,14 @@ can retry, including after restart.
 Keep the manager on the application actor. Its `state` is a time-evaluated,
 credential-free snapshot. `needsRefresh()` is a scheduling decision; `refresh()`
 explicitly validates even when the normal interval has not elapsed. Host apps
-should request `refresh(onlyIfDue: true)` / `RefreshAsync(onlyIfDue: true)` at
-startup/resume and use an explicit refresh when users request it.
+should call `refresh(onlyIfDue: true)` at startup or resume and use an explicit
+refresh when users request it.
 Snapshot equality uses the exact spelling of normalized provider source and plan
 identifiers, so a change to either spelling remains visible to observers.
-Use `plan` / `Plan` to read the current snapshot's plan. Use
-`needsRefresh(now:)` / `NeedsRefresh(now)` to supply an observed wall time
-without calling the manager clock, provider or storage. The session records
-that time for rollback protection. An unsupported explicit time remains due.
+Use `plan` to read the current snapshot's plan. Use `needsRefresh(now:)` to supply
+an observed wall time without calling the manager clock, provider or storage.
+The session records that time for rollback protection. An unsupported explicit
+time remains due.
 When the manager clock is unavailable, snapshot reads and new observers see an
 unlicensed state, and refresh eligibility reports due. Existing observers receive
 the unlicensed snapshot when a snapshot read encounters the clock failure. The
@@ -144,9 +146,8 @@ a local access deadline. These have different purposes. Retry timing is calculat
 in Rust and persisted, including server `retryAfterSeconds` advice. The default
 transient-failure retry interval is 60 seconds; the host selects policy and owns timers.
 
-`refresh()` / `RefreshAsync()` returns `LicenseRefreshResult` with a typed
-`LicenseRefreshOutcome`. Rust and wire values use the following closed vocabulary;
-Swift uses the wire spelling as its case name and .NET uses PascalCase members.
+`refresh()` returns `LicenseRefreshResult` with a typed `LicenseRefreshOutcome`.
+Swift case names match the JSON values emitted by Rust.
 
 | Wire / Swift case               | Meaning                                                                              |
 | ------------------------------- | ------------------------------------------------------------------------------------ |
@@ -164,25 +165,22 @@ Swift uses the wire spelling as its case name and .NET uses PascalCase members.
 
 Validation outcomes are evaluated at persistence completion, so a deadline reached
 while saving produces `expired` or `invalid`. Inspect `state.lastRefreshFailure`
-(`State.LastRefreshFailure` in .NET) for validation failure details. Cancellation,
-storage failures and failures to resume a release throw; they do not fabricate a
-successful result. Unknown wire outcomes, or a missing final refresh outcome, are
-errors. Swift consumers switching over this public enum should handle future cases
-with `@unknown default`; do not infer access from an unknown outcome.
+for validation failure details. Cancellation, storage failures and failures to
+resume a release throw. Unknown wire outcomes and missing final refresh outcomes
+are errors. Swift consumers switching over this public enum should handle future
+cases with `@unknown default` and avoid inferring access from an unknown outcome.
 
-Swift `states()` and .NET `WatchStatesAsync()` publish the latest snapshot, including
-in-flight operations and local persistence failures. Each consumer buffers only one
-snapshot; cancel iteration to unsubscribe. Streams never expose credentials or
-trigger background network requests. Schedule a local re-read at `nextTransitionAt`
-(`NextTransitionAt` in .NET) to reflect expiration or the end of offline grace even
-when the app remains open. Re-evaluate on resume as well. The host owns scheduling;
+Swift `states()` publishes credential-free snapshots, including in-flight
+operations and local persistence failures. Each consumer buffers the latest
+snapshot. Cancel iteration to unsubscribe. Schedule a local read of `state` at
+`nextTransitionAt` to reflect expiration or the end of offline grace without
+network requests. Re-evaluate on resume as well. The host owns scheduling.
 Rust owns the transition time and resulting access state.
 
 ## Externally verified activation
 
-`adoptExternallyVerifiedActivation(_:)` / `AdoptExternallyVerifiedActivation(...)`
-imports a value whose provider authority, product scope and current entitlement
-have already been verified by the host. The Rust/C command is
+`adoptExternallyVerifiedActivation(_:)` imports a value whose provider authority,
+product scope and current entitlement the host has verified. The Rust/C command is
 `adoptExternallyVerifiedActivation`. It checks value shape and expiration and
 persists the candidate; it does not contact a provider, verify a receipt or prove
 entitlement. Successful persistence can grant access, so never pass untrusted
@@ -222,9 +220,9 @@ or retry persistence to restore the saved record.
 State and refresh-eligibility reads continue observing the committed session while
 reload loads storage. Other mutations remain excluded until the replacement is ready.
 
-Rust/C ABI is **7**, independently of the storage schema. An ABI mismatch reports
-`incompatibleABIVersion` / `IncompatibleAbiVersion` before reading storage.
-Ship matching Rust/C, Swift/.NET bindings and native artifacts together.
+Rust/C ABI is **7**, independently of the storage schema. Swift reports
+`incompatibleABIVersion` before reading storage when the native ABI does not match.
+Ship matching headers, Swift bindings and native artifacts together.
 `unsupportedVersion` denotes a persisted-record version error only; existing
 records containing that historical failure remain readable.
 
@@ -235,20 +233,25 @@ with `software_licensing_session_resume_completion`. These entry points replace
 the ABI 6 `completeEffect` and `resumeCompletion` JSON commands. Provider result
 JSON is passed directly without a command envelope.
 
-Custom `LicenseStorage` / `ILicenseStorage` implementations provide only atomic
+Custom Swift `LicenseStorage` implementations provide only atomic
 load and save operations. Return the stored bytes directly. Only an absent
 value denotes an empty store. Rust decodes present bytes before the host samples
 the restore time. It rejects a present empty value, malformed JSON, JSON null
-and other scalar values as storage failures. Both bindings read UTF-8
+and other scalar values as storage failures. Swift reads UTF-8
 (including a byte-order mark), UTF-16 and UTF-32 JSON from custom stores.
 The SDK's own sessions pass Rust-generated UTF-8 directly to storage.
-Windows DPAPI storage validates and encrypts the exact supplied UTF-8 bytes.
+Windows Rust storage encrypts the supplied bytes. Its C entry point
+`software_licensing_windows_storage` checks that the input is valid, non-null
+UTF-8 JSON before encrypting the exact supplied bytes.
 The 1 MiB custom-storage limit applies to the compact UTF-8 record,
 so formatting whitespace does not count. Keychain and DPAPI storage apply
 their existing 1 MiB limit to plaintext record bytes.
-Deactivation saves its recovery state. `KeychainLicenseStorage.delete()` and
-`WindowsLicenseStorage.Delete()` remain explicit host operations on their concrete
-storage types; `LicenseManager` never invokes them.
+Deactivation saves its recovery state. Swift `KeychainLicenseStorage.delete()`
+and Rust `WindowsLicenseStorage::delete()` are explicit host operations. C hosts
+pass the `directory`, `namespace` and `operation: "delete"` request members to
+`software_licensing_windows_storage` with a null record pointer and zero length.
+Use lifecycle deactivation to release a remote activation. Storage deletion
+removes only the local record.
 
 Activation saves a confidential intent before invoking its provider. The saved
 intent contains the request, never a grant. If the process exits before confirming
@@ -278,7 +281,7 @@ write attempt has its own opaque effect ID, including retries and the writes bef
 and after provider release. Save each emitted candidate once, then acknowledge
 that exact ID once with `persisted`. Only a failed attempt can be retried. Late
 or repeated acknowledgements cannot commit a candidate or advance a later
-operation. Swift and .NET managers handle these receipts internally.
+operation. The Swift manager handles these receipts internally.
 If the final write after a successful release fails, retrying it in the same manager
 does not call the provider again. After a restart, only the saved pending-release
 marker remains, so recovery must ask the provider to release that instance again.
@@ -296,7 +299,7 @@ before the process exits. Surface the storage failure and retry it before exitin
 If a custom clock becomes unavailable after a save or provider call completes,
 the Rust session retains the outcome until it can apply it at a valid time.
 Access is never granted using an invalid time. After the clock recovers,
-`retryPersistence()` / `RetryPersistenceAsync()` acknowledges the saved result and
+`retryPersistence()` acknowledges the saved result and
 continues recovery without repeating a completed provider call or successful save.
 A failed save becomes retryable after its failure is acknowledged. Cancellation
 during that acknowledgement leaves the next write for a later request. Normal async
@@ -313,9 +316,8 @@ a second, returns `clockRollback` instead of reviving an already observed expira
 Wait for time to catch up or complete an authoritative provider validation; reloading
 stored bytes alone cannot reset the clock floor. C drivers use `checkReload` at both
 boundaries when replacing a live session; initial restore has no prior live floor.
-.NET disposal uses cached Rust operation flags rather than the host clock. Idle
-resources can be released, and repeated disposal stays harmless, while time is
-unavailable; outstanding effects still block disposal.
+Swift finishes state streams when the manager deinitializes. C callers destroy a
+session only when they have exclusive ownership and all calls have finished.
 
 Activation, refresh, deactivation and persistence retry check cancellation before
 starting recovery and before invoking a provider. An already-cancelled request
@@ -392,10 +394,11 @@ and copy the record from `software_licensing_json_persistence_record` before
 destroying the result owner. Write those UTF-8 bytes atomically before sending
 the receipt back to the session.
 
-For C on macOS, copy the universal `CSoftwareLicensing.framework` from the
-`macos-arm64_x86_64` slice under `Artifacts/CSoftwareLicensing.xcframework`
-at that revision to an installation directory alongside the original
-`ThirdParty/` notices. Include `<CSoftwareLicensing/software_licensing.h>`
+For C on macOS, [prepare the framework](#swiftpm-installation) at the selected
+revision. Copy the universal `CSoftwareLicensing.framework` from the
+`macos-arm64_x86_64` slice under `Artifacts/CSoftwareLicensing.xcframework` to an
+installation directory alongside the original `ThirdParty/` notices.
+Include `<CSoftwareLicensing/software_licensing.h>`
 and link the installed framework. With `sdk_install` set to the absolute
 installation directory and your source in `main.c`:
 
@@ -409,47 +412,55 @@ This is the same framework and header used by the independent fixture under
 `fixtures/consumers/c/`. Preserve the original notices when redistributing the
 binary. The C client needs no Cargo workspace or SDK development tooling.
 
+For C on Windows, use the matching x64 DLL and import library built by
+[Windows native acceptance](#windows-native-acceptance). Include the generated
+`software_licensing.h`, link the `.dll.lib` and place the DLL beside the x64
+application executable. Retain the runtime notices with the DLL.
+
+## Historical SwiftPM and .NET installation
+
+Existing consumers can refer to the
+[direct Git SwiftPM instructions](https://github.com/naviapps/software-licensing/blob/97be8d472eff21301d0c61af8b76760ec1e50839/README.md#swiftpm-installation)
+and the [.NET guide](https://github.com/naviapps/software-licensing/blob/97be8d472eff21301d0c61af8b76760ec1e50839/bindings/dotnet/README.md)
+at the last revision with the bundled framework and .NET binding.
+
 ## Build and acceptance
 
-From the SDK root, review `mise.toml` and select its pinned developer tools.
-Xcode must supply Swift 6.3 and the macOS 26 SDK or later:
+On macOS, use the pinned developer tools and Darwin targets from
+[SwiftPM installation](#swiftpm-installation). Run the full contributor gate
+from the SDK root:
 
 ```sh
-mise trust mise.toml
-mise install
-mise exec -- cargo fetch --locked --target host-tuple
 mise exec -- make check
 ```
 
-With the checked-in framework, `make check` runs lint, Clippy, Rust and strict
-Swift tests, the managed-only wire contract fixture and the independent
-[SwiftPM consumer][swift-consumer]. [`mise.toml`](mise.toml) pins SDK Tooling.
-Set `DEVELOPER_DIR` or `DOTNET_BIN` to select Xcode or .NET. For owned source,
-use `mise exec -- make lint` or `mise exec -- make format`.
-Before the first framework rebuild, install both Rust macOS targets with
-`mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin`
-and fetch all target dependencies with `mise exec -- cargo fetch --locked`.
-Run `mise exec -- make native` after changing the Rust FFI declarations.
-SDK Tooling generates the C header and module map under `crates/ffi/` and
-embeds both in the SwiftPM framework. To generate only these files, run
-`mise exec -- make generate-header`. Use `make check-header` to verify the
-declarations or `make native-verify` to verify the framework and receipt.
-The [native build declaration](sdk-tooling.toml) records the build policy.
+`make check` prepares the local framework, then runs lint, Clippy, Rust and
+strict Swift tests, the C ABI fixture under AddressSanitizer and the independent
+[SwiftPM consumer][swift-consumer]. The [native build declaration](sdk-tooling.toml)
+pins SDK Tooling and records the build policy.
+Set `DEVELOPER_DIR` to select Xcode. Use `mise exec -- make lint` or
+`mise exec -- make format` for source maintenance.
+`make native` aliases `make prepare-native`, which generates or reuses the
+verified framework and receipt under `Artifacts/`. SDK Tooling generates the
+C header and module map under `crates/ffi/` and embeds both in the framework.
+Run `mise exec -- make generate-header` to generate only the declarations,
+`make check-header` to verify them or `make native-verify` to verify the
+framework and receipt.
 
 ## Development tooling
 
 The [shared CI workflow](.github/workflows/check.yml) runs the same strict Swift
-tests and standalone Swift consumer on macOS 26 and 27. Windows x64 CI runs Rust
-tests and exercises the .NET binding against a source-built DLL. These checks
-use synthetic fixture providers.
+tests and standalone Swift consumer on macOS 26 and 27 after preparing the
+native framework from source. The Windows x64 source
+job runs Rust tests. These checks use synthetic fixture providers and disposable
+storage without using product credentials, a live provider or Keychain items.
 
 ### Distribution checks
 
-On macOS, `mise exec -- make check-distribution` covers native provenance, C
-ownership under AddressSanitizer, .NET and isolated NuGet consumers, and build
-driver tests. Use `mise exec -- make test-dotnet` for the managed lifecycle and
-NuGet tests against the macOS framework. Hosted distribution checks the same NuGet on macOS
-and Windows using the verified native outputs.
+On macOS, `mise exec -- make check-distribution` prepares and verifies the framework,
+tests C ownership under AddressSanitizer, tests the distribution driver and
+runs the independent Rust and C consumers. Run `make test-c` to check the
+C ABI fixture by itself.
 
 Use `mise exec -- make test-installed-consumers` from a clean, complete SDK
 checkout. The Rust fixture uses a local mirror of the exact SDK commit. The C
@@ -461,50 +472,29 @@ SDK Tooling repository. Run this from the intended commit on `main`:
 
 ```sh
 gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
-  -f sdk=software-licensing -f "revision=$(git rev-parse HEAD)" -f windows-on-arm=true
+  -f sdk=software-licensing -f "revision=$(git rev-parse HEAD)"
 ```
 
-Download the combined `software-licensing-nuget-<revision>-<attempt>` artifact
-from a successful run and follow the [.NET installation guide](bindings/dotnet/README.md#installation).
-
-#### Local NuGet packages
-
-From a clean checkout of the full published Git revision, install the pinned
-tools and fetch locked host dependencies. See [Build and acceptance](#build-and-acceptance).
-On macOS, pack the native slices from the tracked XCFramework with the pinned
-.NET SDK.
-
-```sh
-mise run sdk-tooling -- distribution pack-nuget --runtime osx-arm64 --runtime osx-x64
-```
-
-Select either runtime for a single-runtime package. Use `.native-build/packages/`
-as the local NuGet feed and verify the package against its `.nupkg.json` receipt.
-For Windows x64, use the package retained by [Windows package acceptance](#windows-package-acceptance).
-
-### Windows package acceptance
+### Windows native acceptance
 
 Use a clean committed checkout on an owned Windows 11 worker (build 26100 or
-later). Install Python, uv and cbindgen with mise, Visual Studio C++ tools for
-x64, and the Rust and .NET versions in
-[rust-toolchain.toml](rust-toolchain.toml) and [global.json](global.json).
-On ARM64, follow the [Windows on Arm setup](https://github.com/naviapps/sdk-tooling#windows-on-arm).
+later). Install the pinned Python, uv and cbindgen from [`mise.toml`](mise.toml),
+host-native Visual Studio C++ tools for the x64 target, and the host-native Rust
+toolchain from [`rust-toolchain.toml`](rust-toolchain.toml) with the
+`x86_64-pc-windows-msvc` target. On ARM64, the x64 test programs run under emulation.
 
 ```powershell
 mise run sdk-tooling -- python distribution/verify_windows.py
 ```
 
-The x64 DLL runs through C ABI, .NET recovery, temporary current-user DPAPI and
-a clean NuGet consumer (activation, reopen, refresh and deactivation). The
-package and receipt are saved in `.native-build/win-x64/<version>/` and, if set,
-under `win-x64/<version>/` in `VM_RUNNER_ARTIFACTS_DIR`. The receipt records
-source, tool hashes, .NET SDK version, execution architecture and verified bytes.
-
-Append `--native-aot` to disable JSON reflection and verify the x64 Native AOT
-consumer. On ARM64, also install the pinned ARM64 .NET SDK as described in the
-setup guide. Set `TEMP` and `TMP` to a short owned directory if cache paths are
-too long. `nativeAotFixtureExecuted` records success. Hosted distribution runs this fixture
-before DLL export and checks the same lifecycle scenarios after combined restore.
+The driver runs the Windows x64 Rust tests and exercises the verified DLL with
+the C ABI and standalone lifecycle fixtures. The Rust lifecycle fixture uses synthetic
+activation, reopen, refresh and deactivation with disposable current-user DPAPI
+storage. Dedicated storage tests cover exact bytes, incorrect namespace entropy
+and invalid input. The DLL, import library, runtime notices and native receipt
+stay under `.native-build/windows/win-x64/`. The generated public header is
+`crates/ffi/include/software_licensing.h`. Hosted distribution runs the same
+native acceptance on Windows x64.
 
 ## License
 
@@ -512,4 +502,4 @@ SoftwareLicensing is available under the [MIT License](LICENSE).
 `ThirdParty/` retains Rust runtime provenance and upstream notices, including the
 previous LicenseKit notice for the storage adapter lineage. The macOS framework
 contains the MIT license and unmodified notices in
-`Resources/ThirdPartyNotices.txt`. NuGet packages retain the original files.
+`Resources/ThirdPartyNotices.txt`.

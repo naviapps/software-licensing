@@ -3,6 +3,7 @@
 /.build/
 /.swiftpm/
 /.native-build/
+/Artifacts/
 /crates/ffi/include/software_licensing.h
 /crates/ffi/module.modulemap
 /bindings/dotnet/**/bin/

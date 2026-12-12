@@ -1,155 +1,76 @@
 #!/usr/bin/env python3
-"""Validate the Windows x64 SDK and independent NuGet consumer on x64 or ARM64."""
+"""Build and exercise the native Windows x64 Software Licensing SDK."""
 
-import argparse
-import platform
+import subprocess
 import sys
 from pathlib import Path
 
-from sdk_tooling.adapters import load, support_inputs
-from sdk_tooling.artifacts import file_sha256 as sha256
+from sdk_tooling import artifacts, windows
+from sdk_tooling.adapters import support_inputs
+from sdk_tooling.binding_checks import check_c
 from sdk_tooling.c_headers import prepare_generated
-from sdk_tooling.manifest import read_section
 from sdk_tooling.native_plan import ffi_product
-from sdk_tooling.windows_delivery import RID, TARGET, X64Acceptance, export_native, publish_x64
+from sdk_tooling.windows_delivery import (
+    TARGET,
+    acceptance_source,
+    locked_fetch_args,
+    stage_verified_library,
+)
 from sdk_tooling.workspaces import temporary_workspace
 
-from distribution.nuget import (
-    check_managed,
-    check_package,
-    package_declaration,
-    package_native_path,
-)
-
 ROOT = Path(__file__).resolve().parents[1]
-RECEIPT = "software-licensing-windows.json"
 
 
-def acceptance_source():
-    return load("windows_delivery").acceptance_source(ROOT, match_actions=True)
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--architecture", choices=("x64",), default="x64")
-    parser.add_argument(
-        "--native-aot", action="store_true", help="Publish and run the win-x64 Native AOT consumer"
-    )
-    parser.add_argument(
-        "--export-native",
-        action="store_true",
-        help="Export the accepted Windows build for the combined NuGet package",
-    )
-    args = parser.parse_args(argv)
+def main():
     if sys.platform != "win32" or sys.getwindowsversion().build < 26100:
         raise ValueError("Windows 11 build 26100 or later is required for the DPAPI fixture")
-    source = acceptance_source()
-    tool_inputs = support_inputs(ROOT)
-    windows = load("windows")
-    artifacts = load("artifacts")
-    acceptance = X64Acceptance(ROOT)
-    env, dotnet = acceptance.env, acceptance.dotnet
-    artifact_root = load("vm_environment").artifacts_dir(env)
-    if args.export_native and artifact_root is None:
-        parser.error("--export-native requires an owned artifact directory")
-    prepare_generated(ROOT)
-    native = ffi_product(ROOT, factory=load("ffi").FfiProduct)
-    built = acceptance.build(native)
+    source = acceptance_source(ROOT, match_actions=True)
+    support = support_inputs(ROOT)
+    host = windows.host_architecture()
+    env, tools = windows.native_msvc_environment(host, target_architecture="x64")
+    subprocess.run(locked_fetch_args(), cwd=ROOT, env=env, check=True)
+    prepare_generated(ROOT, env=env)
+    native = ffi_product(ROOT)
+    built = windows.build_library(native, env, tools, "x64", native_host=host)
+    workspace = ("--workspace", "--target", TARGET, "--locked", "--offline")
+    subprocess.run(
+        ("cargo", "clippy", *workspace, "--all-targets", "--", "-D", "warnings"),
+        cwd=ROOT,
+        env=env,
+        check=True,
+    )
+    subprocess.run(("cargo", "test", *workspace), cwd=ROOT, env=env, check=True)
     output = ROOT / ".native-build"
-    output.mkdir(exist_ok=True)
-    # The Native AOT restore nests compiler packages under the consumer workspace.
-    with temporary_workspace(None, prefix="licensing-x64-") as candidate:
-        runtime = package_native_path(candidate, RID).parent
+    with temporary_workspace(output, prefix="licensing-x64-") as candidate:
         with artifacts.build_lock(output):
-            dll, import_library, native_receipt = acceptance.stage(native, built, runtime)
-            receipt_digest = sha256(built / "native-build.json")
-        expected = {
-            path.name: native_receipt["outputs"][path.name] for path in (dll, import_library)
-        }
-
-        def verify_staged():
-            if artifacts.hashes([dll, import_library], runtime) != expected:
-                raise ValueError("Staged DLL or import library differs from its verified receipt")
-
-        exports = windows.verify_library(
-            dll,
-            [ROOT / "crates/ffi/include/software_licensing.h"],
-            "software_licensing_",
-            acceptance.tools,
-            env,
-            "x64",
-        )
-        acceptance.run_c(
-            ROOT / "crates/ffi/tests/c/abi.c",
-            include_directory=ROOT / "crates/ffi/include",
-            import_library=import_library,
-        )
-        checks = read_section(ROOT, "checks")
-        check_managed(dotnet, ROOT, dll, env, checks=checks, load_tools=load, windows_x64=True)
-
-        verify_staged()
-        package, package_hash = check_package(
-            dotnet,
-            root=ROOT,
-            declaration=package_declaration(ROOT, checks=checks),
-            version=native.version,
-            rid=RID,
-            work=candidate,
-            env=env,
-            exclude_paths=(ROOT / "target", built, candidate),
-            load_tools=load,
-            native_aot=args.native_aot,
-        )
-        verify_staged()
-        if source != acceptance_source():
-            raise ValueError("Windows x64 acceptance source changed")
-        if tool_inputs != support_inputs(ROOT):
-            raise ValueError("Windows x64 build tools changed during acceptance")
-        commit, fingerprint = source
-        receipt = {
-            "source": commit,
-            "workspaceFingerprint": fingerprint,
-            "target": TARGET,
-            "runtime": RID,
-            "os": platform.platform(),
-            "execution": "x64-native" if acceptance.host == "x64" else "x64-emulated-on-arm64",
-            "version": native.version,
-            "toolchain": acceptance.toolchain,
-            "toolInputs": tool_inputs,
-            "dotnetVersion": acceptance.dotnet_version,
-            "run": env.get("GITHUB_RUN_ID"),
-            "attempt": env.get("GITHUB_RUN_ATTEMPT"),
-            "exports": sorted(exports),
-            "nativeBuildReceiptSha256": receipt_digest,
-            "acceptance": [
-                "Rust lifecycle and access mapping",
-                "x64 C ABI",
-                ".NET lifecycle and current-record recovery",
-                "user-scoped DPAPI",
-                "clean x64 NuGet lifecycle and persisted reopen",
-            ],
-            "packages": {package.name: package_hash},
-            "dllSha256": expected[dll.name],
-        }
-        if args.native_aot:
-            receipt["nativeAotFixtureExecuted"] = True
-        if args.export_native:
-            with artifacts.build_lock(output):
-                export_native(
-                    built,
-                    native_receipt["outputs"] | {"native-build.json": receipt_digest},
-                    artifact_root,
-                )
-        else:
-            publish_x64(
-                package,
-                receipt,
-                receipt_name=RECEIPT,
-                output_dir=output,
-                artifact_root=artifact_root,
-                tooling=artifacts,
+            verified, receipt = windows.verify_artifact(native, "x64", environment=env)
+            toolchain = {"backend": "msvc", "host": windows.MSVC_TARGETS[host], "target": TARGET}
+            if verified != built or receipt.get("toolchain") != toolchain:
+                raise ValueError("Windows x64 library differs from the selected host build")
+            dll, import_library = stage_verified_library(native, built, candidate, receipt)
+            (header,) = native.headers
+            header_digest = receipt["inputs"][header.relative_to(ROOT).as_posix()]
+            installed_header = artifacts.stage_native(
+                header, candidate / header.name, expected_sha256=header_digest
             )
-    print(f"Windows x64 SoftwareLicensing acceptance passed on {acceptance.host}.")
+        for fixture in (native.ffi / "tests/c/abi.c", ROOT / "fixtures/consumers/c/main.c"):
+            check_c(
+                source=fixture,
+                include_dirs=(candidate,),
+                library=dll,
+                work_parent=output,
+                argv=("--windows-architecture", "x64"),
+            )
+        expected = {
+            dll.name: receipt["outputs"][dll.name],
+            import_library.name: receipt["outputs"][import_library.name],
+            installed_header.name: header_digest,
+        }
+        if artifacts.hashes((dll, import_library, installed_header), candidate) != expected:
+            raise ValueError("Staged native files changed during C acceptance")
+        if source != acceptance_source(ROOT, match_actions=True) or support != support_inputs(ROOT):
+            raise ValueError("SDK source or support files changed during Windows acceptance")
+    print(f"Windows x64 Software Licensing Rust and C acceptance passed on {host}.")
 
 
 if __name__ == "__main__":
