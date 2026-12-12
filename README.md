@@ -379,9 +379,11 @@ For a first run, copy the [standalone Rust example](fixtures/consumers/rust/src/
 from that revision into `src/main.rs` of a Cargo binary project and run `cargo run`.
 It exercises persistence acknowledgement and expiry with synthetic data.
 
-The core `Session` returns effects for the caller to execute. A Rust bridge can
-use `Reply::into_wire_parts()` to get session metadata and a separate persistence
-record. C callers read the `persist` receipt ID with `software_licensing_json_view`
+The core `Session` returns effects for the caller to execute. A persistence
+effect shares its immutable `Arc<Record>` with the session and later attempts
+to write that candidate. Pass `record.as_ref()` to APIs expecting `&Record`.
+A Rust bridge can use `Reply::into_wire_parts()` to get session metadata and
+separate persistence bytes. C callers read the `persist` receipt ID with `software_licensing_json_view`
 and copy the record from `software_licensing_json_persistence_record` before
 destroying the result owner. Write those UTF-8 bytes atomically before sending
 the receipt back to the session.

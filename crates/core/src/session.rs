@@ -3,6 +3,7 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cell::Cell;
+use std::sync::Arc;
 use zeroize::Zeroizing;
 
 #[derive(Deserialize)]
@@ -88,7 +89,7 @@ pub enum Effect {
     },
     Persist {
         id: u64,
-        record: Record,
+        record: Arc<Record>,
     },
 }
 impl std::fmt::Debug for Effect {
@@ -202,7 +203,7 @@ impl Reply {
 }
 
 struct Pending {
-    record: Record,
+    record: Arc<Record>,
     after: AfterSave,
     verified_at: Option<f64>,
 }
@@ -281,7 +282,7 @@ enum ProviderReceipt {
 /// A serialized session. No network, clock, keychain or UI dependencies.
 #[derive(Default)]
 pub struct Session {
-    record: Record,
+    record: Arc<Record>,
     policy: Policy,
     initialized: bool,
     staged_record: Option<Result<Record, Failure>>,
@@ -486,10 +487,10 @@ impl Session {
                     return Err(Failure::new(ErrorCode::InvalidData));
                 }
                 let policy = policy.validated()?;
-                self.record = match record {
+                self.record = Arc::new(match record {
                     Some(record) => restore(Some(record))?,
                     None => self.staged_record.take().transpose()?.unwrap_or_default(),
-                };
+                });
                 if let Some(observed) = self.record.observed_at {
                     self.observe(observed);
                 }
@@ -542,7 +543,7 @@ impl Session {
                     return Err(Failure::new(ErrorCode::ActivationAlreadyPresent));
                 } else {
                     let id = self.next_id()?;
-                    let mut record = self.record.clone();
+                    let mut record = self.record.as_ref().clone();
                     record.pending_activation = Some(PendingActivation {
                         license_key: key.as_ref().map(|k| k.to_string()),
                         started_at: now,
@@ -585,7 +586,7 @@ impl Session {
                 if self.record.pending_activation.is_none() {
                     return Err(Failure::new(ErrorCode::InvalidData));
                 }
-                let mut record = self.record.clone();
+                let mut record = self.record.as_ref().clone();
                 record.pending_activation = None;
                 record.last_operation_failure = None;
                 effect = Some(self.stage(record, AfterSave::Complete, false)?);
@@ -636,7 +637,7 @@ impl Session {
                     outcome = Some(LicenseRefreshOutcome::Deactivated);
                 } else {
                     let id = self.next_id()?;
-                    let mut record = self.record.clone();
+                    let mut record = self.record.as_ref().clone();
                     record.status = Status::Deactivated;
                     record.pending_deactivation = true;
                     record.grace_period_expires_at = None;
@@ -712,7 +713,7 @@ impl Session {
                 let Ok(validation) = validation.validated() else {
                     return unexpected(self);
                 };
-                let mut record = self.record.clone();
+                let mut record = self.record.as_ref().clone();
                 let activation = record
                     .activation
                     .as_mut()
@@ -890,7 +891,7 @@ impl Session {
             let effect = self.stage(record, AfterSave::ReportRefresh, false)?;
             return Ok(self.reply(now, Some(effect), None, None));
         }
-        let mut record = self.record.clone();
+        let mut record = self.record.as_ref().clone();
         if operation == Operation::Activate
             && failure.mutation_outcome() != MutationOutcome::Unknown
         {
@@ -974,7 +975,7 @@ impl Session {
         Ok(self.begin_write(
             id,
             Pending {
-                record,
+                record: Arc::new(record),
                 after,
                 verified_at,
             },
@@ -984,7 +985,7 @@ impl Session {
     fn begin_write(&mut self, id: u64, pending: Pending, operation: Option<Operation>) -> Effect {
         let effect = Effect::Persist {
             id,
-            record: pending.record.clone(),
+            record: Arc::clone(&pending.record),
         };
         self.flight = InFlight::Writing {
             id,
@@ -1022,7 +1023,7 @@ impl Session {
         }
     }
     fn validation_failure(&self, failure: Failure, now: f64) -> Record {
-        let mut record = self.record.clone();
+        let mut record = self.record.as_ref().clone();
         let was_licensed = record.effective_status(now).is_licensed();
         record.status = match failure.code {
             ErrorCode::ExpiredLicense => Status::Expired,

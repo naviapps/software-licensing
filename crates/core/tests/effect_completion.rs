@@ -3,6 +3,7 @@ use software_licensing::{
     Activation, Command, Effect, EffectCompletion, ErrorCode, Failure, LicenseRefreshOutcome,
     Operation, Policy, ProviderReply, Record, Reply, Session, Validation,
 };
+use std::sync::Arc;
 
 const NOW: f64 = 1_000.0;
 
@@ -33,7 +34,7 @@ fn activation() -> Activation {
     }
 }
 
-fn pending_write(reply: Reply) -> (u64, Record) {
+fn pending_write(reply: Reply) -> (u64, Arc<Record>) {
     let Some(Effect::Persist { id, record }) = reply.effect else {
         panic!("Expected a persistence effect");
     };
@@ -137,7 +138,7 @@ fn native_provider_completion_survives_cancellation_without_repeating_a_mutation
                 .unwrap(),
         );
         assert_ne!(retry_id, write_id);
-        assert_eq!(retry_record, candidate);
+        assert!(Arc::ptr_eq(&retry_record, &candidate));
         let completed = persist(&mut session, retry_id, true);
         assert_eq!(completed.state.plan.is_licensed, activated);
         assert_eq!(completed.state.has_activation, activated);
@@ -258,6 +259,7 @@ proptest! {
                 resumed
             };
             let (new_id, next_record) = pending_write(retry);
+            prop_assert!(Arc::ptr_eq(&next_record, &record));
             prop_assert_eq!(serde_json::to_vec(&next_record).unwrap(), &candidate[..]);
             prop_assert!(new_id > current);
             retired.push(current);
