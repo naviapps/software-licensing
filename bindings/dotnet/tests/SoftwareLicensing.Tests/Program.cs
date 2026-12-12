@@ -79,8 +79,8 @@ foreach (var invalid in new[] { "\"futureOutcome\"", "\"refreshed\"", "0", "\"0\
     try { JsonSerializer.Deserialize(invalid, LicensingJson.Type<LicenseRefreshOutcome>()); throw new System.Diagnostics.UnreachableException("Unknown outcome accepted."); }
     catch (JsonException) { }
 }
-Native.RequireAbi(6);
-foreach (var oldAbi in new uint[] { 1, 2, 3, 4, 5 })
+Native.RequireAbi(7);
+foreach (var oldAbi in new uint[] { 1, 2, 3, 4, 5, 6 })
 {
     try { Native.RequireAbi(oldAbi); throw new System.Diagnostics.UnreachableException("Old ABI accepted."); }
     catch (LicenseException error) { Check(error.Failure.Code == LicenseErrorCode.IncompatibleAbiVersion); }

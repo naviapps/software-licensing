@@ -4,11 +4,12 @@
 #ifndef SOFTWARE_LICENSING_H
 #define SOFTWARE_LICENSING_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 // Native ABI version. Record version 2 reads and upgrades version 1.
-#define SOFTWARE_LICENSING_ABI_VERSION 6u
+#define SOFTWARE_LICENSING_ABI_VERSION 7u
 
 typedef struct SoftwareLicensingJson SoftwareLicensingJson;
 
@@ -36,11 +37,7 @@ uint32_t software_licensing_session_has_completion(const struct SoftwareLicensin
 
 // Dispatches bounded UTF-8 JSON and never logs input. Effect IDs are opaque.
 // Save the bytes from software_licensing_json_persistence_record once per persist
-// effect and acknowledge its exact ID once with persisted or completeEffect.
-// completeEffect takes id, now and a completion object with kind provider (result)
-// or persisted (success). A null now retains the outcome. resumeCompletion takes
-// now and cancelled and applies it once. Retry only after failure. Each retry
-// has a fresh ID.
+// effect and acknowledge its exact ID once. Each retry has a fresh ID.
 //
 // adoptExternallyVerifiedActivation requires host-verified authority, product scope
 // and current entitlement. It performs value checks and persistence without a
@@ -52,6 +49,36 @@ uint32_t software_licensing_session_has_completion(const struct SoftwareLicensin
 struct SoftwareLicensingJson *software_licensing_session_dispatch(const struct SoftwareLicensingSession *session,
                                                                   const uint8_t *data,
                                                                   size_t length);
+
+// Acknowledges a completed provider effect using the provider result JSON.
+// Missing or invalid result bytes release the lease with an invalid-data
+// result and preserve the mutation journal. An invalid time defers the receipt.
+//
+// # Safety
+// The session must be live and any non-null data readable for length bytes.
+struct SoftwareLicensingJson *software_licensing_session_complete_provider(const struct SoftwareLicensingSession *session,
+                                                                           uint64_t id,
+                                                                           double now,
+                                                                           const uint8_t *data,
+                                                                           size_t length);
+
+// Acknowledges a completed save. An invalid time defers the receipt.
+//
+// # Safety
+// The session must be live for the call.
+struct SoftwareLicensingJson *software_licensing_session_complete_persistence(const struct SoftwareLicensingSession *session,
+                                                                              uint64_t id,
+                                                                              double now,
+                                                                              bool success);
+
+// Applies a deferred receipt once at a valid time. Cancellation prevents
+// retrying a failed save and preserves completed mutation results.
+//
+// # Safety
+// The session must be live for the call.
+struct SoftwareLicensingJson *software_licensing_session_resume_completion(const struct SoftwareLicensingSession *session,
+                                                                           double now,
+                                                                           bool cancelled);
 
 // Decodes present storage bytes into a fresh session. Dispatch restore without an
 // inline record to use the staged value. Skip staging for absent storage.

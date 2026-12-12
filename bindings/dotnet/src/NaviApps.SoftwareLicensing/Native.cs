@@ -22,7 +22,7 @@ internal static class Native
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     internal static void RequireAbi(uint version)
     {
-        if (version != 6) throw new LicenseException(LicenseErrorCode.IncompatibleAbiVersion);
+        if (version != 7) throw new LicenseException(LicenseErrorCode.IncompatibleAbiVersion);
     }
     private static void CheckAbi()
     {
@@ -46,6 +46,12 @@ internal static class Native
     private static extern IntPtr AccessReply(byte[] data, nuint length);
     [DllImport(Library, EntryPoint = "software_licensing_session_dispatch", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr Dispatch(SessionHandle handle, byte[] data, nuint length);
+    [DllImport(Library, EntryPoint = "software_licensing_session_complete_provider", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr SessionCompleteProvider(SessionHandle handle, ulong id, double now, byte[]? data, nuint length);
+    [DllImport(Library, EntryPoint = "software_licensing_session_complete_persistence", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr SessionCompletePersistence(SessionHandle handle, ulong id, double now, [MarshalAs(UnmanagedType.U1)] bool success);
+    [DllImport(Library, EntryPoint = "software_licensing_session_resume_completion", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr SessionResumeCompletion(SessionHandle handle, double now, [MarshalAs(UnmanagedType.U1)] bool cancelled);
     [DllImport(Library, EntryPoint = "software_licensing_session_has_completion", CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint HasCompletion(SessionHandle handle);
     [DllImport(Library, EntryPoint = "software_licensing_session_stage_record", CallingConvention = CallingConvention.Cdecl)]
@@ -85,39 +91,48 @@ internal static class Native
     {
         CheckAbi();
         if (!IsWellFormedActivation(command.Activation)) throw new LicenseException(LicenseErrorCode.InvalidData);
-        return Send(handle, JsonSerializer.SerializeToUtf8Bytes(command, LicensingJson.Type<SessionCommand>()));
+        var data = JsonSerializer.SerializeToUtf8Bytes(command, LicensingJson.Type<SessionCommand>());
+        try { return ConsumeReply(Dispatch(handle, data, (nuint)data.Length)); }
+        finally { CryptographicOperations.ZeroMemory(data); }
     }
 
-    private static SessionReply Send(SessionHandle handle, byte[] data)
+    private static SessionReply ConsumeReply(IntPtr owner)
     {
         try
         {
-            return Consume<SessionReply>(Dispatch(handle, data, (nuint)data.Length))
+            return Consume<SessionReply>(owner)
                 ?? throw new LicenseException(LicenseErrorCode.UnexpectedProviderResponse);
         }
         catch (JsonException) { throw new LicenseException(LicenseErrorCode.UnexpectedProviderResponse); }
-        finally { CryptographicOperations.ZeroMemory(data); }
     }
 
     internal static SessionReply CompleteProvider(SessionHandle handle, ulong id, double? now, ProviderResult result)
     {
         CheckAbi();
-        var completion = new EffectCompletion("provider", result);
-        var input = new SessionCommand("completeEffect", now, Id: id, Completion: completion);
         byte[]? data = null;
         if (IsWellFormedActivation(result.Activation) && IsWellFormedText(result.Validation?.PlanIdentifier))
         {
-            try { data = JsonSerializer.SerializeToUtf8Bytes(input, LicensingJson.Type<SessionCommand>()); }
+            try { data = JsonSerializer.SerializeToUtf8Bytes(result, LicensingJson.Type<ProviderResult>()); }
             catch (JsonException) { }
         }
-        if (data is null || data.Length > MaximumJsonBytes)
+        try
         {
-            // Rust still needs to acknowledge the effect and release its lease.
-            if (data is not null) CryptographicOperations.ZeroMemory(data);
-            var invalid = input with { Completion = completion with { Result = null } };
-            data = JsonSerializer.SerializeToUtf8Bytes(invalid, LicensingJson.Type<SessionCommand>());
+            return ConsumeReply(SessionCompleteProvider(handle, id, now ?? double.NaN, data, (nuint)(data?.Length ?? 0)));
         }
-        return Send(handle, data);
+        finally
+        {
+            if (data is not null) CryptographicOperations.ZeroMemory(data);
+        }
+    }
+    internal static SessionReply CompletePersistence(SessionHandle handle, ulong id, double? now, bool success)
+    {
+        CheckAbi();
+        return ConsumeReply(SessionCompletePersistence(handle, id, now ?? double.NaN, success));
+    }
+    internal static SessionReply ResumeCompletion(SessionHandle handle, double? now, bool cancelled)
+    {
+        CheckAbi();
+        return ConsumeReply(SessionResumeCompletion(handle, now ?? double.NaN, cancelled));
     }
     internal static void StageStoredRecord(SessionHandle handle, byte[] record)
     {

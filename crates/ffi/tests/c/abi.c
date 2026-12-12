@@ -1,7 +1,7 @@
 #include "software_licensing.h"
 #include <assert.h>
 #include <errno.h>
-#include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,9 +12,6 @@ static void success(SoftwareLicensingJson *value) {
     size_t length = SIZE_MAX;
     assert(!software_licensing_json_persistence_record(value, &length) && length == 0);
     software_licensing_json_destroy(value);
-}
-static SoftwareLicensingJson *dispatch(SoftwareLicensingSession *session, const char *command) {
-    return software_licensing_session_dispatch(session, (const uint8_t *)command, strlen(command));
 }
 static void copy_json(SoftwareLicensingJson *value, char *buffer, size_t size) {
     SoftwareLicensingJsonView view = software_licensing_json_view(value);
@@ -115,23 +112,18 @@ int main(void) {
     assert(view.data[0] == '{');
     assert(bytes[0] == '{' && bytes[length - 1] == '}');
     software_licensing_json_destroy(pending);
-    char receipt[256];
-    snprintf(receipt, sizeof(receipt),
-             "{\"command\":\"completeEffect\",\"id\":%" PRIu64
-             ",\"completion\":{\"kind\":\"persisted\",\"success\":true},\"now\":null}",
-             receipt_id);
-    SoftwareLicensingJson *deferred = dispatch(session, receipt);
+    SoftwareLicensingJson *deferred =
+        software_licensing_session_complete_persistence(session, receipt_id, NAN, true);
     assert(software_licensing_json_view(deferred).code == 1);
     char invalid_time[256];
     copy_json(deferred, invalid_time, sizeof(invalid_time));
     assert(strstr(invalid_time, "\"code\":\"invalidData\""));
     software_licensing_json_destroy(deferred);
     assert(software_licensing_session_has_completion(session) == 1);
-    rejected_receipt(dispatch(session, receipt));
-    success(
-        dispatch(session, "{\"command\":\"resumeCompletion\",\"cancelled\":false,\"now\":1001}"));
+    rejected_receipt(software_licensing_session_complete_persistence(session, receipt_id, NAN, true));
+    success(software_licensing_session_resume_completion(session, 1001, false));
     assert(software_licensing_session_has_completion(session) == 0);
-    rejected_receipt(dispatch(session, receipt));
+    rejected_receipt(software_licensing_session_complete_persistence(session, receipt_id, 1001, true));
     software_licensing_session_destroy(session);
     puts("C ABI ownership and saved receipt routing passed.");
     return 0;

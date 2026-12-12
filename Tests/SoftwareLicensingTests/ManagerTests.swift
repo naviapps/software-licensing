@@ -1160,8 +1160,8 @@ func callbackCancellationCannotGrantAccessOrLeavePendingActivation(_ returnsLate
       try JSONDecoder().decode(LicenseRefreshOutcome.self, from: Data(value.utf8))
     }
   }
-  try LicensingNative.requireABI(6)
-  for oldABI in [UInt32(1), 2, 3, 4, 5] {
+  try LicensingNative.requireABI(7)
+  for oldABI in [UInt32(1), 2, 3, 4, 5, 6] {
     #expect(throws: LicenseError(.incompatibleABIVersion)) {
       try LicensingNative.requireABI(oldABI)
     }

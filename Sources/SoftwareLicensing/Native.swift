@@ -135,14 +135,6 @@ struct LicenseCommand: Encodable {
     case activate, adoptExternallyVerifiedActivation
     case confirmActivationNotAppliedAfterExternalVerification
     case refresh, deactivate, confirmDeactivationAfterExternalVerification, retryPersistence
-    case completeEffect, resumeCompletion
-  }
-
-  struct Completion: Encodable {
-    enum Kind: String, Encodable { case provider, persisted }
-    let kind: Kind
-    var result: LicenseProviderResult?
-    var success: Bool?
   }
 
   let command: Kind
@@ -151,19 +143,8 @@ struct LicenseCommand: Encodable {
   var activation: LicenseActivation?
   var licenseKey: String?
   var onlyIfDue: Bool?
-  var id: UInt64?
-  var completion: Completion?
-  var cancelled: Bool?
-
   func encoded() throws -> Data {
-    if let now, !now.isFinite {
-      guard command == .completeEffect || command == .resumeCompletion else {
-        throw LicenseError(.invalidData)
-      }
-      var input = self
-      input.now = nil
-      return try LicensingNative.encoder().encode(input)
-    }
+    if let now, !now.isFinite { throw LicenseError(.invalidData) }
     return try LicensingNative.encoder().encode(self)
   }
 }
@@ -196,28 +177,32 @@ final class LicenseSession<Reply>: @unchecked Sendable {
   func completeProvider(_ id: UInt64, result: LicenseProviderResult, now: TimeInterval?) throws
     -> Reply
   {
-    var input = LicenseCommand(
-      command: .completeEffect, now: now, id: id, completion: .init(kind: .provider, result: result)
-    )
-    if let data = try? input.encoded() {
-      if data.count <= LicensingNative.maximumJSONBytes { return try dispatch(data) }
-      // Rust still needs the receipt when the result is too large for the ABI.
-      input.completion?.result = nil
-    } else {
-      input.completion?.result = .init(kind: .failed, failure: LicenseError(.transportFailure))
+    let encoder = LicensingNative.encoder()
+    let data: Data
+    do {
+      data = try encoder.encode(result)
+    } catch {
+      data = try encoder.encode(
+        LicenseProviderResult(kind: .failed, failure: LicenseError(.transportFailure)))
     }
-    return try dispatch(input)
+    return try data.withUnsafeBytes { bytes in
+      try LicensingNative.consume(
+        software_licensing_session_complete_provider(
+          handle, id, now ?? .nan, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count),
+        projecting: project)
+    }
   }
 
   func completePersistence(_ id: UInt64, success: Bool, now: TimeInterval?) throws -> Reply {
-    try dispatch(
-      LicenseCommand(
-        command: .completeEffect, now: now, id: id,
-        completion: .init(kind: .persisted, success: success)))
+    try LicensingNative.consume(
+      software_licensing_session_complete_persistence(handle, id, now ?? .nan, success),
+      projecting: project)
   }
 
   func resumeCompletion(now: TimeInterval?, cancelled: Bool) throws -> Reply {
-    try dispatch(LicenseCommand(command: .resumeCompletion, now: now, cancelled: cancelled))
+    try LicensingNative.consume(
+      software_licensing_session_resume_completion(handle, now ?? .nan, cancelled),
+      projecting: project)
   }
 
   func dispatch(_ input: LicenseCommand) throws -> Reply {

@@ -229,7 +229,7 @@ public sealed class LicenseManager : IDisposable
     // Caller holds gate; no host callbacks or synchronous observer continuations run here.
     private SessionReply SendAt(SessionCommand input)
     {
-        RequireDispatch(allowDuringRestore: input.Command is "snapshot" or "needsRefresh" or "completeEffect");
+        RequireDispatch(allowDuringRestore: input.Command is "snapshot" or "needsRefresh");
         return Observe(Native.Call(session, input));
     }
     private void RequireDispatch(bool allowDuringRestore = false)
@@ -321,7 +321,11 @@ public sealed class LicenseManager : IDisposable
     {
         // A reentrant clock observes an outstanding effect until this receipt is submitted.
         var now = ReadObservationTime();
-        lock (gate) { return SendAt(new("completeEffect", now, Id: id, Completion: new("persisted", Success: success))); }
+        lock (gate)
+        {
+            RequireDispatch(allowDuringRestore: true);
+            return Observe(Native.CompletePersistence(session, id, now, success));
+        }
     }
     private SessionReply CompleteProvider(ulong id, ProviderResult result)
     {
@@ -347,7 +351,11 @@ public sealed class LicenseManager : IDisposable
             token.ThrowIfCancellationRequested();
             var now = ReadObservationTime();
             SessionReply reply;
-            lock (gate) { reply = SendAt(new("resumeCompletion", now, Cancelled: token.IsCancellationRequested)); }
+            lock (gate)
+            {
+                RequireDispatch();
+                reply = Observe(Native.ResumeCompletion(session, now, token.IsCancellationRequested));
+            }
             await DriveAsync(reply, token).ConfigureAwait(false);
             return true;
         }

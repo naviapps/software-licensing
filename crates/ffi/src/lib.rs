@@ -4,7 +4,6 @@
 #[path = "../tests/unit/session_wire.rs"]
 mod session_wire_tests;
 use serde::Deserialize;
-use serde_json::value::RawValue;
 use software_licensing::{
     Activation, Command, EffectCompletion, ErrorCode, Failure, Policy, Reply, Session, Validation,
 };
@@ -12,7 +11,7 @@ use std::sync::Mutex;
 use zeroize::Zeroizing;
 
 /// Native ABI version. Record version 2 reads and upgrades version 1.
-pub const SOFTWARE_LICENSING_ABI_VERSION: u32 = 6u32;
+pub const SOFTWARE_LICENSING_ABI_VERSION: u32 = 7u32;
 
 pub struct SessionHandle(Mutex<Session>);
 
@@ -87,86 +86,19 @@ pub unsafe extern "C" fn software_licensing_session_has_completion(
     )
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum CompletionCommand {
-    CompleteEffect,
-    ResumeCompletion,
+fn session_reply(
+    session: Option<&SessionHandle>,
+    call: impl FnOnce(&mut Session) -> Result<Reply, Failure>,
+) -> *mut Json {
+    Json::reply(session.ok_or_else(invalid).and_then(|session| {
+        let mut session = session.0.lock().map_err(|_| invalid())?;
+        call(&mut session)
+    }))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum CompletionKind {
-    Provider,
-    Persisted,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CompletionInput<'a> {
-    kind: CompletionKind,
-    #[serde(borrow)]
-    result: Option<&'a RawValue>,
-    success: Option<bool>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CompletionRequest<'a> {
-    command: CompletionCommand,
-    now: Option<f64>,
-    id: Option<u64>,
-    #[serde(borrow)]
-    completion: Option<CompletionInput<'a>>,
-    cancelled: Option<bool>,
-}
-
-fn dispatch(session: &Mutex<Session>, bytes: &[u8]) -> Result<Reply, Failure> {
-    if let Ok(command) = software_licensing::decode::<Command>(bytes) {
-        return session.lock().map_err(|_| invalid())?.dispatch(command);
-    }
-    // Completion is a binding protocol. Rust provider drivers continue to
-    // admit their own provider replies through typed Session commands.
-    let request: CompletionRequest<'_> = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    match (
-        request.command,
-        request.id,
-        request.completion,
-        request.cancelled,
-    ) {
-        (CompletionCommand::CompleteEffect, Some(id), Some(completion), None) => {
-            let completion = match (completion.kind, completion.result, completion.success) {
-                (CompletionKind::Provider, result, None) => {
-                    // Decode the original JSON so duplicate keys stay invalid.
-                    EffectCompletion::Provider(
-                        result
-                            .and_then(|raw| software_licensing::decode(raw.get().as_bytes()).ok()),
-                    )
-                }
-                (CompletionKind::Persisted, None, Some(success)) => {
-                    EffectCompletion::Persisted(success)
-                }
-                _ => return Err(invalid()),
-            };
-            session
-                .lock()
-                .map_err(|_| invalid())?
-                .complete_effect(id, completion, request.now)
-        }
-        (CompletionCommand::ResumeCompletion, None, None, Some(cancelled)) => session
-            .lock()
-            .map_err(|_| invalid())?
-            .resume_completion(request.now, cancelled),
-        _ => Err(invalid()),
-    }
-}
 /// Dispatches bounded UTF-8 JSON and never logs input. Effect IDs are opaque.
 /// Save the bytes from software_licensing_json_persistence_record once per persist
-/// effect and acknowledge its exact ID once with persisted or completeEffect.
-/// completeEffect takes id, now and a completion object with kind provider (result)
-/// or persisted (success). A null now retains the outcome. resumeCompletion takes
-/// now and cancelled and applies it once. Retry only after failure. Each retry
-/// has a fresh ID.
+/// effect and acknowledge its exact ID once. Each retry has a fresh ID.
 ///
 /// adoptExternallyVerifiedActivation requires host-verified authority, product scope
 /// and current entitlement. It performs value checks and persistence without a
@@ -181,11 +113,64 @@ pub unsafe extern "C" fn software_licensing_session_dispatch(
     data: *const u8,
     length: usize,
 ) -> *mut Json {
-    let result = (|| {
-        let session = unsafe { session.as_ref() }.ok_or_else(invalid)?;
-        dispatch(&session.0, unsafe { input(data, length)? })
-    })();
-    Json::reply(result)
+    let command = unsafe { input(data, length) }.and_then(software_licensing::decode::<Command>);
+    session_reply(unsafe { session.as_ref() }, |session| {
+        session.dispatch(command?)
+    })
+}
+
+/// Acknowledges a completed provider effect using the provider result JSON.
+/// Missing or invalid result bytes release the lease with an invalid-data
+/// result and preserve the mutation journal. An invalid time defers the receipt.
+///
+/// # Safety
+/// The session must be live and any non-null data readable for length bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn software_licensing_session_complete_provider(
+    session: *const SessionHandle,
+    id: u64,
+    now: f64,
+    data: *const u8,
+    length: usize,
+) -> *mut Json {
+    let result = unsafe { input(data, length) }
+        .and_then(software_licensing::decode)
+        .ok();
+    session_reply(unsafe { session.as_ref() }, |session| {
+        session.complete_effect(id, EffectCompletion::Provider(result), Some(now))
+    })
+}
+
+/// Acknowledges a completed save. An invalid time defers the receipt.
+///
+/// # Safety
+/// The session must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn software_licensing_session_complete_persistence(
+    session: *const SessionHandle,
+    id: u64,
+    now: f64,
+    success: bool,
+) -> *mut Json {
+    session_reply(unsafe { session.as_ref() }, |session| {
+        session.complete_effect(id, EffectCompletion::Persisted(success), Some(now))
+    })
+}
+
+/// Applies a deferred receipt once at a valid time. Cancellation prevents
+/// retrying a failed save and preserves completed mutation results.
+///
+/// # Safety
+/// The session must be live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn software_licensing_session_resume_completion(
+    session: *const SessionHandle,
+    now: f64,
+    cancelled: bool,
+) -> *mut Json {
+    session_reply(unsafe { session.as_ref() }, |session| {
+        session.resume_completion(Some(now), cancelled)
+    })
 }
 
 /// Decodes present storage bytes into a fresh session. Dispatch restore without an

@@ -5,10 +5,7 @@ using System.Text.Json.Serialization.Metadata;
 namespace NaviApps.SoftwareLicensing;
 
 internal sealed record SessionCommand(string Command, double? Now = null, LicenseRefreshPolicy? Policy = null,
-    LicenseActivation? Activation = null, string? LicenseKey = null, bool? OnlyIfDue = null,
-    ulong? Id = null, EffectCompletion? Completion = null, bool? Cancelled = null);
-
-internal sealed record EffectCompletion(string Kind, ProviderResult? Result = null, bool? Success = null);
+    LicenseActivation? Activation = null, string? LicenseKey = null, bool? OnlyIfDue = null);
 
 internal sealed record ProviderResult(string Kind, LicenseActivation? Activation = null,
     LicenseValidationResult? Validation = null, LicenseFailure? Failure = null);
@@ -34,6 +31,7 @@ internal sealed record ValueRequest<T>(string Kind, T? Value);
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(SessionCommand))]
 [JsonSerializable(typeof(SessionReply))]
+[JsonSerializable(typeof(ProviderResult))]
 [JsonSerializable(typeof(AccessRequest))]
 [JsonSerializable(typeof(AccessDecision))]
 [JsonSerializable(typeof(StorageCommand))]

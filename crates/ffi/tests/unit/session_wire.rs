@@ -81,12 +81,17 @@ fn duplicate_provider_fields_release_the_lease_without_clearing_the_journal() {
     }));
     let provider = session.persisted(id, true, 1000);
     let id = provider["effect"]["id"].as_u64().unwrap();
-    let duplicate = format!(
-        r#"{{"command":"completeEffect","id":{id},"now":1001,
-              "completion":{{"kind":"provider","result":{{"kind":"failed",
-              "failure":{{"code":"transportFailure","code":"invalidLicense"}}}}}}}}"#
-    );
-    let wire = session.dispatch_bytes(duplicate.as_bytes());
+    let duplicate =
+        br#"{"kind":"failed","failure":{"code":"transportFailure","code":"invalidLicense"}}"#;
+    let wire = read_result(unsafe {
+        ffi::software_licensing_session_complete_provider(
+            session.0.as_ptr(),
+            id,
+            1001.0,
+            duplicate.as_ptr(),
+            duplicate.len(),
+        )
+    });
     assert_eq!(wire.code, 0);
     assert!(wire.record.is_none());
     let reply = wire.metadata;
@@ -130,7 +135,7 @@ fn receipt(id: u64, success: bool, now: u64) -> Value {
 
 #[test]
 fn failed_saves_require_current_receipts_and_preserve_rejected_access_on_reopen() {
-    assert_eq!(ffi::software_licensing_abi_version(), 6);
+    assert_eq!(ffi::software_licensing_abi_version(), 7);
     let session = SessionHandle::new();
     session.restore(1000);
     let (first, expected_record) = session.write(json!({

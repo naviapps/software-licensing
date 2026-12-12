@@ -1,6 +1,6 @@
 {
   "abiProbeArchitecture": "arm64",
-  "abiVersion": 6,
+  "abiVersion": 7,
   "architectures": [
     "arm64",
     "x86_64"
@@ -168,7 +168,6 @@
         "features": [
           "default",
           "float_roundtrip",
-          "raw_value",
           "std"
         ],
         "kind": [
@@ -184,7 +183,6 @@
         "features": [
           "default",
           "float_roundtrip",
-          "raw_value",
           "std"
         ],
         "kind": [
@@ -509,7 +507,6 @@
         "features": [
           "default",
           "float_roundtrip",
-          "raw_value",
           "std"
         ],
         "kind": [
@@ -525,7 +522,6 @@
         "features": [
           "default",
           "float_roundtrip",
-          "raw_value",
           "std"
         ],
         "kind": [
@@ -1077,13 +1073,11 @@
           "aarch64-apple-darwin": [
             "default",
             "float_roundtrip",
-            "raw_value",
             "std"
           ],
           "x86_64-apple-darwin": [
             "default",
             "float_roundtrip",
-            "raw_value",
             "std"
           ]
         },
@@ -1203,7 +1197,7 @@
         },
         "inputs": {
           "Cargo.toml": "24512ca897be9bb916b387e2ca06988ee8b63e87ebd6d8bfa90bb296a21d9adf",
-          "crates/ffi/Cargo.toml": "76e1aa9d970963b53924cc2a25729ad25464c9a9bb9fd26ddf0d9b2d7257ff4f"
+          "crates/ffi/Cargo.toml": "3c2b5a93c78113c49ff73e71fe923b6801930a9732d39c216635762dc983d82c"
         },
         "name": "software-licensing-ffi",
         "source": "workspace",
@@ -1652,7 +1646,7 @@
       "Cargo.lock": "e7d1b03ea746e3bf2a3d0faebdca37045f23f07a0420f463d9b7e6aff46a46d4",
       "Cargo.toml": "24512ca897be9bb916b387e2ca06988ee8b63e87ebd6d8bfa90bb296a21d9adf",
       "crates/core/Cargo.toml": "9a5939b84a5b51b52f8dde366dada24c8e4fd1b57e8bd85dd69828c3cb8b2d1d",
-      "crates/ffi/Cargo.toml": "76e1aa9d970963b53924cc2a25729ad25464c9a9bb9fd26ddf0d9b2d7257ff4f",
+      "crates/ffi/Cargo.toml": "3c2b5a93c78113c49ff73e71fe923b6801930a9732d39c216635762dc983d82c",
       "crates/windows/Cargo.toml": "505254ac34fe5c7066957e887cfcf4930e7b5b7dde90802c96d78fe1bfc8f055",
       "rust-toolchain.toml": "6b1cf8341d9a08d76c6deb1e9df90a0b208d0ef0d00ee05e0173e9cd4f0f425d"
     }
@@ -1664,10 +1658,13 @@
     "_software_licensing_json_destroy",
     "_software_licensing_json_persistence_record",
     "_software_licensing_json_view",
+    "_software_licensing_session_complete_persistence",
+    "_software_licensing_session_complete_provider",
     "_software_licensing_session_create",
     "_software_licensing_session_destroy",
     "_software_licensing_session_dispatch",
     "_software_licensing_session_has_completion",
+    "_software_licensing_session_resume_completion",
     "_software_licensing_session_stage_record",
     "_software_licensing_value",
     "_software_licensing_windows_storage"
@@ -1722,10 +1719,10 @@
     "crates/core/src/model.rs": "433ddfaa8ad4cb5583ca54131a63fc6fa68a568f4791dad38b6e526566bd4595",
     "crates/core/src/persistence.rs": "700cffc6ac1a8ebab1326be805abf5bf5f20c85313054e2cedfda1d752ff42c3",
     "crates/core/src/session.rs": "71480ff429fdb44fc2e621a652ee84cc54ee66e5f4178c1d9fa21e2f9180d122",
-    "crates/ffi/Cargo.toml": "76e1aa9d970963b53924cc2a25729ad25464c9a9bb9fd26ddf0d9b2d7257ff4f",
-    "crates/ffi/include/software_licensing.h": "bfd81df02224023e8ecad5a06a83c152b84c51acc4b1f88fbb54a7795df0c6c1",
+    "crates/ffi/Cargo.toml": "3c2b5a93c78113c49ff73e71fe923b6801930a9732d39c216635762dc983d82c",
+    "crates/ffi/include/software_licensing.h": "7fa439f2ebdb6b8996f09f8355666cfb9ca018915a10003add8dc98c3779fc6e",
     "crates/ffi/module.modulemap": "ce5ec6ade3440e7e36c82d9821204368ad14c88842c57c2c7e355ad140d14360",
-    "crates/ffi/src/lib.rs": "0844827036ebcb6cf3d3af31ab29900f9aea77793892fc782404adb105e0c21b",
+    "crates/ffi/src/lib.rs": "2f9ccc88d8b134058d726e0ede697ac5f9e1a0e16d6226fe42ee0ef214ae8087",
     "crates/windows/Cargo.toml": "505254ac34fe5c7066957e887cfcf4930e7b5b7dde90802c96d78fe1bfc8f055",
     "crates/windows/src/lib.rs": "0b611183b11ce90185ea3eab7f56f50dee097636b78569a4c9dd83b3120314c4",
     "rust-toolchain.toml": "6b1cf8341d9a08d76c6deb1e9df90a0b208d0ef0d00ee05e0173e9cd4f0f425d",
@@ -1738,12 +1735,12 @@
     "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Headers": "036ae9446c4f0c59046671d1d96e2de4f606b340d8a5c1927b2d51bc293e0365",
     "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Modules": "278b6b2d8f8418e2e4877a67a109b6e3865174e4fa7405870a643e95cbc2f783",
     "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Resources": "c213ee8e9c523538d862da3e5716b64bf090f6a1be08914954ae33cfbda7dbb2",
-    "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/CSoftwareLicensing": "c89ff217c054a8e508847bbd8dad490853985def7ba4dee105aa8520560cc27c",
-    "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/Headers/software_licensing.h": "bfd81df02224023e8ecad5a06a83c152b84c51acc4b1f88fbb54a7795df0c6c1",
+    "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/CSoftwareLicensing": "b371e953eaba4cb86364adba91c457582f74eda6c660c45e27207c3aa3510bdc",
+    "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/Headers/software_licensing.h": "7fa439f2ebdb6b8996f09f8355666cfb9ca018915a10003add8dc98c3779fc6e",
     "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/Modules/module.modulemap": "ce5ec6ade3440e7e36c82d9821204368ad14c88842c57c2c7e355ad140d14360",
     "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/Resources/Info.plist": "5f13ecd5b48a0fe24a75a0949ca2711ad13c7143fe082a41a72b61bef07e6b2e",
     "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/Resources/ThirdPartyNotices.txt": "b70d3269d7a90d09403cd2cd981bafcd3ce3b69b77e72b970e87bcad91e554ca",
-    "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/_CodeSignature/CodeResources": "12fb12cbae81ea46f2f5c35ba4ca43adf5eee32982054136866bf99516ca0c4f",
+    "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/A/_CodeSignature/CodeResources": "0bb5c762e0cd968b70ea9da933f79fd4a2bffadd21f1ca7abf256d35c211c3d8",
     "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework/Versions/Current": "ee26006c07174064a7bed9b283a8b016d74a295e05c4e23a1846538d69b23c5f"
   },
   "productionSources": [

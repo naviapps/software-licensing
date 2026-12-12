@@ -222,11 +222,18 @@ or retry persistence to restore the saved record.
 State and refresh-eligibility reads continue observing the committed session while
 reload loads storage. Other mutations remain excluded until the replacement is ready.
 
-Rust/C ABI is **6**, independently of the storage schema. An ABI mismatch reports
+Rust/C ABI is **7**, independently of the storage schema. An ABI mismatch reports
 `incompatibleABIVersion` / `IncompatibleAbiVersion` before reading storage.
 Ship matching Rust/C, Swift/.NET bindings and native artifacts together.
 `unsupportedVersion` denotes a persisted-record version error only; existing
 records containing that historical failure remain readable.
+
+C drivers acknowledge host effects with `software_licensing_session_complete_provider`
+or `software_licensing_session_complete_persistence`. Pass a nonfinite timestamp
+to retain a completed effect when the clock is unavailable, then apply it once
+with `software_licensing_session_resume_completion`. These entry points replace
+the ABI 6 `completeEffect` and `resumeCompletion` JSON commands. Provider result
+JSON is passed directly without a command envelope.
 
 Custom `LicenseStorage` / `ILicenseStorage` implementations provide only atomic
 load and save operations. Return the stored bytes directly. Only an absent
