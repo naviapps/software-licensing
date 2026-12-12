@@ -54,19 +54,6 @@ package enum LicensingNative {
     return decoder
   }
 
-  package static func encode(_ object: Any) throws -> Data {
-    // Foundation can raise an Objective-C exception for non-finite numbers,
-    // which Swift catch cannot intercept. Wrap fragments for JSON validation.
-    guard JSONSerialization.isValidJSONObject([object]) else {
-      throw LicenseError(.invalidData)
-    }
-    do {
-      return try JSONSerialization.data(withJSONObject: object, options: .fragmentsAllowed)
-    } catch {
-      throw LicenseError(.invalidData)
-    }
-  }
-
   package static func checkABI() throws {
     try requireABI(software_licensing_abi_version())
   }

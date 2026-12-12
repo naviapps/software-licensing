@@ -24,7 +24,7 @@ public final class LicenseManager {
       switch self {
       case .standard(let session, _): return try session.dispatch(command)
       case .nativeProvider(let driver):
-        return Response(driverJSON: try driver.dispatch(command.encoded()))
+        return Response(try driver.dispatch(command.encoded()))
       }
     }
 
@@ -64,37 +64,19 @@ public final class LicenseManager {
 
   private struct Response {
     let decoded: Result<Reply, LicenseError>
-    private let storedRecord: Data?
-    private let driverJSON: Data?
+    let persistenceRecord: Data?
 
     init(_ json: Data, _ record: Data?) {
-      self.init(json: json, record: record, includesRecord: false)
-    }
-
-    init(driverJSON: Data) {
-      self.init(json: driverJSON, record: nil, includesRecord: true)
-    }
-
-    private init(json: Data, record: Data?, includesRecord: Bool) {
-      storedRecord = record
+      persistenceRecord = record
       do {
-        let reply = try LicensingNative.decoder().decode(Reply.self, from: json)
-        decoded = .success(reply)
-        driverJSON = includesRecord && reply.effect?.kind == .persist ? json : nil
+        decoded = .success(try LicensingNative.decoder().decode(Reply.self, from: json))
       } catch {
         decoded = .failure(LicenseError(.unexpectedProviderResponse))
-        driverJSON = nil
       }
     }
 
-    func persistenceRecord() throws -> Data? {
-      if let storedRecord { return storedRecord }
-      // A host-owned driver supplies complete Rust Reply JSON with inline record data.
-      guard let driverJSON,
-        let object = try JSONSerialization.jsonObject(with: driverJSON) as? [String: Any],
-        let effect = object["effect"] as? [String: Any], let record = effect["record"]
-      else { return nil }
-      return try LicensingNative.encode(record)
+    init(_ reply: LicenseSessionReply) {
+      self.init(reply.metadata, reply.persistenceRecord)
     }
   }
 
@@ -338,7 +320,7 @@ public final class LicenseManager {
   private func persist(_ original: Response) throws -> Response {
     var response = original
     while let effect = try response.decoded.get().effect, effect.kind == .persist {
-      guard let record = try response.persistenceRecord() else {
+      guard let record = response.persistenceRecord else {
         throw LicenseError(.unexpectedProviderResponse)
       }
       let success: Bool
@@ -353,9 +335,7 @@ public final class LicenseManager {
           try session.completePersistence(effect.id, success: success, now: instant))
       case .nativeProvider(let driver):
         response = observe(
-          Response(
-            driverJSON: try driver.completePersistence(effect.id, success: success, now: instant))
-        )
+          Response(try driver.completePersistence(effect.id, success: success, now: instant)))
       }
       if !success { throw LicenseError(.storageFailure) }
     }
@@ -370,8 +350,7 @@ public final class LicenseManager {
     case .standard(let session, _):
       return observe(try session.resumeCompletion(now: instant, cancelled: cancelled))
     case .nativeProvider(let driver):
-      return observe(
-        Response(driverJSON: try driver.resumeCompletion(now: instant, cancelled: cancelled)))
+      return observe(Response(try driver.resumeCompletion(now: instant, cancelled: cancelled)))
     }
   }
 
@@ -389,7 +368,7 @@ public final class LicenseManager {
         try await driver.executeProviderEffect(effect.id)
         response = observe(
           Response(
-            driverJSON: try driver.completeProviderEffect(
+            try driver.completeProviderEffect(
               effect.id, now: completionTime, cancelled: Task.isCancelled)))
       case .standard(let session, let provider):
         guard let operation = effect.operation else {

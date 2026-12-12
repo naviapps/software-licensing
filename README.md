@@ -383,7 +383,11 @@ The core `Session` returns effects for the caller to execute. A persistence
 effect shares its immutable `Arc<Record>` with the session and later attempts
 to write that candidate. Pass `record.as_ref()` to APIs expecting `&Record`.
 A Rust bridge can use `Reply::into_wire_parts()` to get session metadata and
-separate persistence bytes. C callers read the `persist` receipt ID with `software_licensing_json_view`
+separate persistence bytes. When the native bridge owns the provider, use
+`Reply::into_native_provider_wire_parts()` to retain the request in Rust and
+return only its receipt ID. Swift hosts pass the two buffers as
+`LicenseSessionReply` from their `LicenseSessionDriver`.
+C callers read the `persist` receipt ID with `software_licensing_json_view`
 and copy the record from `software_licensing_json_persistence_record` before
 destroying the result owner. Write those UTF-8 bytes atomically before sending
 the receipt back to the session.

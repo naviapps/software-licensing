@@ -160,46 +160,73 @@ impl Reply {
     /// A persistence effect contains the receipt ID in the metadata. Save the
     /// accompanying record bytes once before acknowledging that receipt.
     pub fn into_wire_parts(self) -> (Zeroizing<Vec<u8>>, Option<Zeroizing<Vec<u8>>>) {
+        self.encode_wire_parts(None::<fn(u64, Operation, Option<String>, Option<Activation>)>)
+    }
+
+    /// Transfer the provider request to a native executor and expose only its
+    /// receipt ID in host metadata. Persistence uses the same separate record.
+    pub fn into_native_provider_wire_parts(
+        self,
+        receive_provider: impl FnOnce(u64, Operation, Option<String>, Option<Activation>),
+    ) -> (Zeroizing<Vec<u8>>, Option<Zeroizing<Vec<u8>>>) {
+        self.encode_wire_parts(Some(receive_provider))
+    }
+
+    fn encode_wire_parts(
+        mut self,
+        receive_provider: Option<impl FnOnce(u64, Operation, Option<String>, Option<Activation>)>,
+    ) -> (Zeroizing<Vec<u8>>, Option<Zeroizing<Vec<u8>>>) {
+        let (receipt, record) = match (self.effect.take(), receive_provider) {
+            (Some(Effect::Persist { id, record }), _) => {
+                (("persist", id), Some(encode_reply(&record)))
+            }
+            (
+                Some(Effect::Provider {
+                    id,
+                    operation,
+                    license_key,
+                    activation,
+                }),
+                Some(receive_provider),
+            ) => {
+                receive_provider(id, operation, license_key, activation);
+                (("provider", id), None)
+            }
+            (effect, _) => {
+                self.effect = effect;
+                return (encode_reply(&self), None);
+            }
+        };
         #[derive(Serialize)]
-        struct PersistEffect {
+        struct Receipt {
             kind: &'static str,
             id: u64,
         }
-
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
-        struct PersistenceReply {
+        struct WireReply {
             state: State,
-            effect: PersistEffect,
+            effect: Receipt,
             outcome: Option<LicenseRefreshOutcome>,
             error: Option<Failure>,
             needs_refresh: bool,
         }
-
-        if let Some(Effect::Persist { id, record }) = self.effect {
-            let record =
-                Zeroizing::new(serde_json::to_vec(&record).expect("finite license record"));
-            let metadata = PersistenceReply {
+        let (kind, id) = receipt;
+        (
+            encode_reply(&WireReply {
                 state: self.state,
-                effect: PersistEffect {
-                    kind: "persist",
-                    id,
-                },
+                effect: Receipt { kind, id },
                 outcome: self.outcome,
                 error: self.error,
                 needs_refresh: self.needs_refresh,
-            };
-            (
-                Zeroizing::new(serde_json::to_vec(&metadata).expect("finite licensing output")),
-                Some(record),
-            )
-        } else {
-            (
-                Zeroizing::new(serde_json::to_vec(&self).expect("finite licensing output")),
-                None,
-            )
-        }
+            }),
+            record,
+        )
     }
+}
+
+fn encode_reply(value: &impl Serialize) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(serde_json::to_vec(value).expect("finite licensing output"))
 }
 
 struct Pending {

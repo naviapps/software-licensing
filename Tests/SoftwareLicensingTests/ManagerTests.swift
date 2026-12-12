@@ -61,7 +61,11 @@ private func fixtureActivation(expiresAt: Date? = nil) -> LicenseActivation {
 }
 
 @MainActor private final class NativeProviderSession: LicenseSessionDriver {
-  private let core = LicenseSession(project: NativeProviderSession.driverJSON)
+  private let core = LicenseSession { metadata, record in
+    // The C metadata view remains live only during projection.
+    LicenseSessionReply(
+      metadata: metadata.withUnsafeBytes { Data($0) }, persistenceRecord: record)
+  }
   private let onProvider: () -> Void
   private let activation: LicenseActivation
   private(set) var requests: [UInt64] = []
@@ -75,7 +79,7 @@ private func fixtureActivation(expiresAt: Date? = nil) -> LicenseActivation {
 
   var hasCompletion: Bool { core.hasCompletion }
 
-  func dispatch(_ command: Data) throws -> Data {
+  func dispatch(_ command: Data) throws -> LicenseSessionReply {
     try core.dispatch(command)
   }
 
@@ -86,33 +90,23 @@ private func fixtureActivation(expiresAt: Date? = nil) -> LicenseActivation {
     onProvider()
   }
 
-  func completeProviderEffect(_ id: UInt64, now: TimeInterval?, cancelled: Bool) throws -> Data {
+  func completeProviderEffect(
+    _ id: UInt64, now: TimeInterval?, cancelled: Bool
+  ) throws -> LicenseSessionReply {
     completions.append(id)
     completionWasCancelled = cancelled
     return try core.completeProvider(
       id, result: .init(kind: .activated, activation: activation), now: now)
   }
 
-  func completePersistence(_ id: UInt64, success: Bool, now: TimeInterval?) throws -> Data {
+  func completePersistence(
+    _ id: UInt64, success: Bool, now: TimeInterval?
+  ) throws -> LicenseSessionReply {
     try core.completePersistence(id, success: success, now: now)
   }
 
-  func resumeCompletion(now: TimeInterval?, cancelled: Bool) throws -> Data {
+  func resumeCompletion(now: TimeInterval?, cancelled: Bool) throws -> LicenseSessionReply {
     try core.resumeCompletion(now: now, cancelled: cancelled)
-  }
-
-  private nonisolated static func driverJSON(_ json: Data, _ record: Data?) throws -> Data {
-    var object = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
-    if var effect = object["effect"] as? [String: Any] {
-      if effect["kind"] as? String == "provider" {
-        effect = ["kind": "provider", "id": try #require(effect["id"])]
-      } else if let record {
-        // The custom driver contract still uses an embedded record in Reply JSON.
-        effect["record"] = try JSONSerialization.jsonObject(with: record)
-      }
-      object["effect"] = effect
-    }
-    return try JSONSerialization.data(withJSONObject: object)
   }
 }
 
@@ -646,7 +640,7 @@ func malformedProviderResultDoesNotLeaveAnInFlightLease(_ oversized: Bool) async
   let storage = MemoryStorage()
   let provider = RecordingProvider()
   if oversized {
-    let data = try LicensingNative.encode([
+    let data = try JSONSerialization.data(withJSONObject: [
       "source": "test", "planIdentifier": String(repeating: "a", count: 1_048_576),
       "activatedAt": 1_000,
     ])
