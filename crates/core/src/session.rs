@@ -221,12 +221,14 @@ enum InFlight {
     Provider {
         id: u64,
         operation: Operation,
+        receipt: Option<ProviderReceipt>,
     },
     Writing {
         id: u64,
         // The first write still reports the preceding provider's progress.
         operation: Option<Operation>,
         pending: Pending,
+        acknowledgement: Option<bool>,
     },
     Retry(Pending),
 }
@@ -246,11 +248,34 @@ impl InFlight {
             Self::Idle | Self::Provider { .. } => None,
         }
     }
+
+    fn take_completion(&mut self) -> Result<(u64, EffectCompletion), Failure> {
+        let no_receipt = || Failure::new(ErrorCode::OperationInProgress);
+        match self {
+            Self::Provider { id, receipt, .. } => {
+                let Some(ProviderReceipt::AwaitingTime(reply)) =
+                    receipt.take_if(|receipt| matches!(receipt, ProviderReceipt::AwaitingTime(_)))
+                else {
+                    return Err(no_receipt());
+                };
+                Ok((*id, EffectCompletion::Provider(reply)))
+            }
+            Self::Writing {
+                id,
+                acknowledgement,
+                ..
+            } => Ok((
+                *id,
+                EffectCompletion::Persisted(acknowledgement.take().ok_or_else(no_receipt)?),
+            )),
+            _ => Err(no_receipt()),
+        }
+    }
 }
 
-enum Completion {
+enum ProviderReceipt {
     AwaitingHost(ProviderReply),
-    AwaitingTime { id: u64, result: EffectCompletion },
+    AwaitingTime(Option<ProviderReply>),
 }
 
 /// A serialized session. No network, clock, keychain or UI dependencies.
@@ -262,7 +287,6 @@ pub struct Session {
     staged_record: Option<Result<Record, Failure>>,
     sequence: u64,
     flight: InFlight,
-    completion: Option<Completion>,
     observed_at: Cell<Option<f64>>,
 }
 impl Session {
@@ -278,7 +302,16 @@ impl Session {
 
     /// Check whether a completed effect is waiting for a valid host timestamp.
     pub fn has_deferred_completion(&self) -> bool {
-        matches!(self.completion, Some(Completion::AwaitingTime { .. }))
+        matches!(
+            self.flight,
+            InFlight::Provider {
+                receipt: Some(ProviderReceipt::AwaitingTime(_)),
+                ..
+            } | InFlight::Writing {
+                acknowledgement: Some(_),
+                ..
+            }
+        )
     }
 
     /// Retain a native provider reply before notifying the host that its work is done.
@@ -288,11 +321,17 @@ impl Session {
         id: u64,
         reply: ProviderReply,
     ) -> Result<(), Failure> {
-        if self.provider_operation(id).is_none() {
-            return Err(Failure::new(ErrorCode::OperationInProgress));
+        match &mut self.flight {
+            InFlight::Provider {
+                id: expected,
+                receipt,
+                ..
+            } if *expected == id && receipt.is_none() => {
+                *receipt = Some(ProviderReceipt::AwaitingHost(reply));
+                Ok(())
+            }
+            _ => Err(Failure::new(ErrorCode::OperationInProgress)),
         }
-        self.completion = Some(Completion::AwaitingHost(reply));
-        Ok(())
     }
 
     /// Complete a staged provider receipt after the initiating host observes cancellation.
@@ -307,20 +346,17 @@ impl Session {
         let InFlight::Provider {
             id: expected,
             operation,
-        } = self.flight
+            receipt,
+        } = &mut self.flight
         else {
             return Err(Failure::new(ErrorCode::OperationInProgress));
         };
-        if expected != id {
-            return Err(Failure::new(ErrorCode::OperationInProgress));
-        }
-        let Some(Completion::AwaitingHost(reply)) = self
-            .completion
-            .take_if(|state| matches!(state, Completion::AwaitingHost(_)))
-        else {
+        let Some(ProviderReceipt::AwaitingHost(reply)) = receipt.take_if(|receipt| {
+            *expected == id && matches!(receipt, ProviderReceipt::AwaitingHost(_))
+        }) else {
             return Err(Failure::new(ErrorCode::OperationInProgress));
         };
-        let reply = if cancelled && operation == Operation::Validate {
+        let reply = if cancelled && *operation == Operation::Validate {
             ProviderReply::Failed {
                 failure: Failure::new(ErrorCode::Cancelled),
             }
@@ -338,23 +374,34 @@ impl Session {
         completion: EffectCompletion,
         now: Option<f64>,
     ) -> Result<Reply, Failure> {
-        let current = match &completion {
-            EffectCompletion::Provider(_) => self.provider_operation(id).is_some(),
-            EffectCompletion::Persisted(_) => self.expects_write(id),
-        };
-        if !current || self.completion.is_some() {
-            return Err(Failure::new(ErrorCode::OperationInProgress));
-        }
-        match now.filter(|time| valid_time(*time).is_ok()) {
-            Some(now) => self.apply_completion(id, completion, now),
-            None => {
-                self.completion = Some(Completion::AwaitingTime {
-                    id,
-                    result: completion,
-                });
-                Err(Failure::new(ErrorCode::InvalidData))
+        match (&mut self.flight, completion) {
+            (
+                InFlight::Provider {
+                    id: expected,
+                    receipt: slot @ None,
+                    ..
+                },
+                EffectCompletion::Provider(reply),
+            ) if *expected == id => {
+                *slot = Some(ProviderReceipt::AwaitingTime(reply));
             }
+            (
+                InFlight::Writing {
+                    id: expected,
+                    acknowledgement: slot @ None,
+                    ..
+                },
+                EffectCompletion::Persisted(success),
+            ) if *expected == id => {
+                *slot = Some(success);
+            }
+            _ => return Err(Failure::new(ErrorCode::OperationInProgress)),
         }
+        let now = now
+            .filter(|time| valid_time(*time).is_ok())
+            .ok_or_else(|| Failure::new(ErrorCode::InvalidData))?;
+        let (id, result) = self.flight.take_completion()?;
+        self.apply_completion(id, result, now)
     }
 
     /// Apply the retained outcome. Acknowledging a failed save leaves it
@@ -367,12 +414,7 @@ impl Session {
         let now = now
             .filter(|time| valid_time(*time).is_ok())
             .ok_or_else(|| Failure::new(ErrorCode::InvalidData))?;
-        let Some(Completion::AwaitingTime { id, result }) = self
-            .completion
-            .take_if(|state| matches!(state, Completion::AwaitingTime { .. }))
-        else {
-            return Err(Failure::new(ErrorCode::OperationInProgress));
-        };
+        let (id, result) = self.flight.take_completion()?;
         if !matches!(result, EffectCompletion::Persisted(false)) {
             return self.apply_completion(id, result, now);
         }
@@ -432,14 +474,6 @@ impl Session {
         self.observe(now);
         if !self.initialized && !matches!(command, Command::Restore { .. }) {
             return Err(Failure::new(ErrorCode::InvalidData));
-        }
-        if self.completion.is_some()
-            && matches!(
-                command,
-                Command::Provider { .. } | Command::Persisted { .. } | Command::Cancel { .. }
-            )
-        {
-            return Err(Failure::new(ErrorCode::OperationInProgress));
         }
         let mut effect = None;
         let mut outcome = None;
@@ -760,6 +794,13 @@ impl Session {
 
     fn release_provider(&mut self, id: u64) -> Result<(), Failure> {
         match self.flight {
+            InFlight::Writing {
+                acknowledgement: Some(_),
+                ..
+            }
+            | InFlight::Provider {
+                receipt: Some(_), ..
+            } => Err(Failure::new(ErrorCode::OperationInProgress)),
             InFlight::Writing { .. } | InFlight::Retry(_) => {
                 Err(Failure::new(ErrorCode::PersistencePending))
             }
@@ -802,15 +843,14 @@ impl Session {
             InFlight::Provider {
                 id: expected,
                 operation,
-            } if expected == id && self.completion.is_none() => Some(operation),
+                receipt: None,
+            } if expected == id => Some(operation),
             _ => None,
         }
     }
-    fn expects_write(&self, id: u64) -> bool {
-        matches!(self.flight, InFlight::Writing { id: expected, .. } if expected == id)
-    }
     fn acknowledge_write(&mut self, id: u64, success: bool) -> Result<Option<Pending>, Failure> {
-        if !self.expects_write(id) {
+        if !matches!(self.flight, InFlight::Writing { id: expected, acknowledgement: None, .. } if expected == id)
+        {
             return Err(Failure::new(ErrorCode::OperationInProgress));
         }
         let InFlight::Writing { pending, .. } = std::mem::take(&mut self.flight) else {
@@ -882,7 +922,11 @@ impl Session {
             ),
             Operation::Validate | Operation::Deactivate => (None, self.record.activation.clone()),
         };
-        self.flight = InFlight::Provider { id, operation };
+        self.flight = InFlight::Provider {
+            id,
+            operation,
+            receipt: None,
+        };
         Effect::Provider {
             id,
             operation,
@@ -946,6 +990,7 @@ impl Session {
             id,
             operation,
             pending,
+            acknowledgement: None,
         };
         effect
     }
