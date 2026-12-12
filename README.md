@@ -409,6 +409,22 @@ This is the same framework and header used by the independent fixture under
 `fixtures/consumers/c/`. Preserve the original notices when redistributing the
 binary. The C client needs no Cargo workspace or SDK development tooling.
 
+### Polar provider for Rust
+
+Select the provider and core from the same Git revision so they share the same
+Rust types:
+
+```toml
+[dependencies]
+software-licensing = { git = "https://github.com/naviapps/software-licensing.git", rev = "<published-commit>" }
+software-licensing-polar = { git = "https://github.com/naviapps/software-licensing.git", rev = "<published-commit>" }
+```
+
+The optional crate exposes `PolarLicenseProvider`, `PolarLicenseConfig` and the
+typed operations on the host's Tokio runtime. Choose the environment explicitly.
+The [provider guide](https://github.com/naviapps/software-licensing-polar/blob/fbc910a3100afb7963e1eae5f8496879fc653d6f/README.md)
+describes the protocol, configuration and existing Swift, C and .NET packages.
+
 ## Build and acceptance
 
 From the SDK root, review `mise.toml` and select its pinned developer tools.
