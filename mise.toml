@@ -14,4 +14,4 @@ uv = "0.13.10"
 "github:bnjbvr/cargo-machete" = { version = "0.10.1", platforms.windows-arm64.asset_pattern = "*-x86_64-pc-windows-msvc.tar.gz" }
 
 [tasks.sdk-tooling]
-run = "uvx --from git+https://github.com/naviapps/sdk-tooling.git@f59a35f8c268d7da046fa96d0c95f6faf16c63a0 sdk-tooling"
+run = "uvx --from git+https://github.com/naviapps/sdk-tooling.git@07dcc75cfbc97009e978cd168697b521d2aa3753 sdk-tooling"

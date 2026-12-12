@@ -36,7 +36,6 @@ commands = [
   [
     "sdk-tooling",
     "windows",
-    "--driver-prepares-headers",
     "distribution/verify_windows.py",
     "--native-aot",
     "--export-native",

@@ -273,7 +273,6 @@ class WindowsOutputTests(unittest.TestCase):
         local_modules["ffi"].FfiProduct.assert_called_once_with(
             root.resolve(),
             symbol_prefix="software_licensing_",
-            specification="sdk-tooling.toml",
         )
         self.assertEqual(
             commands.call_args_list[0].args[0], list(windows_delivery.locked_fetch_args())
