@@ -1195,7 +1195,7 @@
           "x86_64-apple-darwin": []
         },
         "inputs": {
-          "Cargo.toml": "e178eebf43e28bd7d16b858511a30ff002f2556697ca2ee7274b71f6ad78f30e",
+          "Cargo.toml": "24512ca897be9bb916b387e2ca06988ee8b63e87ebd6d8bfa90bb296a21d9adf",
           "crates/core/Cargo.toml": "64b0108ad9c70fa06c40ff1ff16103ac95a3e1c4471a24cecd20621612e89d22"
         },
         "name": "software-licensing",
@@ -1208,7 +1208,7 @@
           "x86_64-apple-darwin": []
         },
         "inputs": {
-          "Cargo.toml": "e178eebf43e28bd7d16b858511a30ff002f2556697ca2ee7274b71f6ad78f30e",
+          "Cargo.toml": "24512ca897be9bb916b387e2ca06988ee8b63e87ebd6d8bfa90bb296a21d9adf",
           "crates/ffi/Cargo.toml": "3c2b5a93c78113c49ff73e71fe923b6801930a9732d39c216635762dc983d82c"
         },
         "name": "software-licensing-ffi",
@@ -1221,7 +1221,7 @@
           "x86_64-apple-darwin": []
         },
         "inputs": {
-          "Cargo.toml": "e178eebf43e28bd7d16b858511a30ff002f2556697ca2ee7274b71f6ad78f30e",
+          "Cargo.toml": "24512ca897be9bb916b387e2ca06988ee8b63e87ebd6d8bfa90bb296a21d9adf",
           "crates/windows/Cargo.toml": "505254ac34fe5c7066957e887cfcf4930e7b5b7dde90802c96d78fe1bfc8f055"
         },
         "name": "software-licensing-windows",
@@ -1370,29 +1370,17 @@
         "features": {
           "aarch64-apple-darwin": [
             "clone-impls",
-            "default",
             "derive",
-            "extra-traits",
-            "fold",
-            "full",
             "parsing",
             "printing",
-            "proc-macro",
-            "visit",
-            "visit-mut"
+            "proc-macro"
           ],
           "x86_64-apple-darwin": [
             "clone-impls",
-            "default",
             "derive",
-            "extra-traits",
-            "fold",
-            "full",
             "parsing",
             "printing",
-            "proc-macro",
-            "visit",
-            "visit-mut"
+            "proc-macro"
           ]
         },
         "inputs": {
@@ -1667,8 +1655,8 @@
       "x86_64-apple-darwin"
     ],
     "workspaceInputs": {
-      "Cargo.lock": "4ad68312321d9e30aa92f4062c3743693da97daa02f49ab7579d034b885ed9e4",
-      "Cargo.toml": "e178eebf43e28bd7d16b858511a30ff002f2556697ca2ee7274b71f6ad78f30e",
+      "Cargo.lock": "e7d1b03ea746e3bf2a3d0faebdca37045f23f07a0420f463d9b7e6aff46a46d4",
+      "Cargo.toml": "24512ca897be9bb916b387e2ca06988ee8b63e87ebd6d8bfa90bb296a21d9adf",
       "crates/core/Cargo.toml": "64b0108ad9c70fa06c40ff1ff16103ac95a3e1c4471a24cecd20621612e89d22",
       "crates/ffi/Cargo.toml": "3c2b5a93c78113c49ff73e71fe923b6801930a9732d39c216635762dc983d82c",
       "crates/windows/Cargo.toml": "505254ac34fe5c7066957e887cfcf4930e7b5b7dde90802c96d78fe1bfc8f055",
@@ -1694,8 +1682,8 @@
     "_software_licensing_windows_storage"
   ],
   "inputs": {
-    "Cargo.lock": "4ad68312321d9e30aa92f4062c3743693da97daa02f49ab7579d034b885ed9e4",
-    "Cargo.toml": "e178eebf43e28bd7d16b858511a30ff002f2556697ca2ee7274b71f6ad78f30e",
+    "Cargo.lock": "e7d1b03ea746e3bf2a3d0faebdca37045f23f07a0420f463d9b7e6aff46a46d4",
+    "Cargo.toml": "24512ca897be9bb916b387e2ca06988ee8b63e87ebd6d8bfa90bb296a21d9adf",
     "LICENSE": "e18e92825e5b064c568d67d636729c2d8669b61ea9d68b0fa5283b713d70aab1",
     "ThirdParty/LicenseKit/LICENSE": "b39443ebe1456bafd85250f7b01f85f3b4807b7db9e445298f2c442e020b6265",
     "ThirdParty/Rust/COPYRIGHT": "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af",
@@ -1747,7 +1735,6 @@
     "crates/ffi/include/software_licensing.h": "7fa439f2ebdb6b8996f09f8355666cfb9ca018915a10003add8dc98c3779fc6e",
     "crates/ffi/module.modulemap": "ce5ec6ade3440e7e36c82d9821204368ad14c88842c57c2c7e355ad140d14360",
     "crates/ffi/src/lib.rs": "2f9ccc88d8b134058d726e0ede697ac5f9e1a0e16d6226fe42ee0ef214ae8087",
-    "crates/polar/Cargo.toml": "8aca1a5e40b2f3122559fd78795878f03c61f5bcb09437a790ac28755b7183dd",
     "crates/windows/Cargo.toml": "505254ac34fe5c7066957e887cfcf4930e7b5b7dde90802c96d78fe1bfc8f055",
     "crates/windows/src/lib.rs": "0b611183b11ce90185ea3eab7f56f50dee097636b78569a4c9dd83b3120314c4",
     "rust-toolchain.toml": "6b1cf8341d9a08d76c6deb1e9df90a0b208d0ef0d00ee05e0173e9cd4f0f425d",
