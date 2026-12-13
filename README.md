@@ -25,11 +25,11 @@ Maintainers use [build and acceptance](#build-and-acceptance) and
 
 ## Products
 
-| Component              | Swift                                            | Rust                         |
-| ---------------------- | ------------------------------------------------ | ---------------------------- |
-| Lifecycle and recovery | `SoftwareLicensing`                              | `software-licensing`         |
-| Native access callback | `CallbackLicenseProvider` in `SoftwareLicensing` | Core callback mapper         |
-| Secure storage         | `SoftwareLicensingKeychain`                      | `software-licensing-windows` |
+| Component              | Swift                                            | Rust                                                        |
+| ---------------------- | ------------------------------------------------ | ----------------------------------------------------------- |
+| Lifecycle and recovery | `SoftwareLicensing`                              | `software-licensing`                                        |
+| Native access callback | `CallbackLicenseProvider` in `SoftwareLicensing` | Core callback mapper                                        |
+| Secure storage         | Host-supplied `LicenseStorage`                   | `software-licensing-macos` and `software-licensing-windows` |
 
 The base exposes only lifecycle, secure storage and host-owned callback behavior.
 Its Rust/C runtime has no vendor codecs or HTTP dependencies. Vendor providers
@@ -74,7 +74,6 @@ let package = Package(
       name: "MyApp",
       dependencies: [
         .product(name: "SoftwareLicensing", package: "software-licensing"),
-        .product(name: "SoftwareLicensingKeychain", package: "software-licensing"),
       ]),
   ]
 )
@@ -83,33 +82,30 @@ let package = Package(
 For a first run, save the [standalone Swift example][swift-consumer] from the
 selected revision as `Sources/MyApp/Consumer.swift` in your package, then run
 `swift run MyApp` from the package directory. The example exercises the public
-lifecycle with in-memory storage and synthetic access checks. It constructs the
-Keychain adapter without reading or writing a Keychain item. The SDK tests this
-same client against the prepared framework.
+lifecycle with in-memory storage and synthetic access checks. The SDK tests
+this same client against the prepared framework.
 
 [swift-consumer]: fixtures/consumers/swift/Sources/CoreLifecycleConsumer/Consumer.swift
 
-In an app, supply its own source, plan, Keychain service and account, and a
-read-only access check:
+In an app, supply its own source, plan, confidential storage and read-only
+access check.
 
 ```swift
 import SoftwareLicensing
-import SoftwareLicensingKeychain
 
 @MainActor
 func makeLicenseManager(
-  source: LicenseSource, planIdentifier: String, service: String, account: String,
+  source: LicenseSource, planIdentifier: String, storage: any LicenseStorage,
   checkAccess: @escaping @Sendable () async throws -> Bool
 ) throws -> LicenseManager {
   let configuration = try CallbackLicenseProvider.Configuration(
     source: source, planIdentifier: planIdentifier)
   let provider = CallbackLicenseProvider(configuration: configuration, checkAccess: checkAccess)
-  let storage = try KeychainLicenseStorage(service: service, account: account)
   return try LicenseManager(provider: provider, storage: storage)
 }
 ```
 
-The manager restores the existing record from the selected Keychain item. Check
+The manager restores the existing record from the supplied storage. Check
 `initialRestoreError` before using that record. Call `try await manager.activate(.automatic)`
 from the app's activation action. To retain an existing callback activation, pass
 its original source and plan values unchanged; no vendor identity is built into
@@ -194,8 +190,13 @@ key cannot resolve that request or grant access.
 ## Storage and recovery
 
 One manager exclusively coordinates each namespace. Activation and validation
-state are stored together in one versioned confidential record. Keychain updates
-replace the existing item atomically. Windows uses current-user DPAPI, namespace
+state are stored together in one versioned confidential record. The Rust
+`KeychainLicenseStorage` uses a generic password item under a host-selected
+service and account in the default macOS Keychain. It preserves the lookup and
+write attributes of the previous Swift adapter, so an app can continue reading
+its existing item with the same identifiers. Only an absent item yields an
+empty store. Keychain updates replace the existing item atomically. Windows
+uses current-user DPAPI, namespace
 entropy and atomic encrypted-file replacement in a host-selected private directory.
 No machine-wide encryption or security-setting changes are used. Windows temporary
 files become cleanup-owned only after exclusive creation succeeds; collisions
@@ -246,8 +247,8 @@ UTF-8 JSON before encrypting the exact supplied bytes.
 The 1 MiB custom-storage limit applies to the compact UTF-8 record,
 so formatting whitespace does not count. Keychain and DPAPI storage apply
 their existing 1 MiB limit to plaintext record bytes.
-Deactivation saves its recovery state. Swift `KeychainLicenseStorage.delete()`
-and Rust `WindowsLicenseStorage::delete()` are explicit host operations. C hosts
+Deactivation saves its recovery state. Rust `KeychainLicenseStorage::delete()`
+and `WindowsLicenseStorage::delete()` are explicit host operations. C hosts
 pass the `directory`, `namespace` and `operation: "delete"` request members to
 `software_licensing_windows_storage` with a null record pointer and zero length.
 Use lifecycle deactivation to release a remote activation. Storage deletion
@@ -375,8 +376,12 @@ software-licensing = { git = "https://github.com/naviapps/software-licensing.git
 ```
 
 Replace the placeholder with the commit you selected. Import `software_licensing`
-and keep your own `Cargo.lock`. A Windows Rust host can also select
-`software-licensing-windows` at the same URL and revision for DPAPI storage.
+and keep your own `Cargo.lock`. Use `software-licensing-macos` for Keychain or
+`software-licensing-windows` for DPAPI at the same URL and revision. Construct
+`software_licensing_macos::KeychainLicenseStorage::new(service, account)` with
+stable app-owned identifiers. Its `load()` returns zeroizing plaintext bytes,
+`save(bytes)` atomically stores the supplied record, and `delete()` explicitly
+removes the item.
 For a first run, copy the [standalone Rust example](fixtures/consumers/rust/src/main.rs)
 from that revision into `src/main.rs` of a Cargo binary project and run `cargo run`.
 It exercises persistence acknowledgement and expiry with synthetic data.

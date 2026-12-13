@@ -1,6 +1,5 @@
 import Foundation
 import SoftwareLicensing
-import SoftwareLicensingKeychain
 import Synchronization
 
 private final class MemoryStorage: LicenseStorage {
@@ -37,8 +36,6 @@ private struct CoreLifecycleConsumer {
     let released = try await reopened.deactivate()
     precondition(!released.isLicensed && !released.hasActivation)
 
-    // Check both public products without accessing a Keychain item.
-    _ = try KeychainLicenseStorage(service: "com.example.standalone.consumer", account: "fixture")
     print("SoftwareLicensing external consumer passed")
   }
 }

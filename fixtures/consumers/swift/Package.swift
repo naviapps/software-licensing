@@ -9,8 +9,7 @@ let package = Package(
     .executableTarget(
       name: "CoreLifecycleConsumer",
       dependencies: [
-        .product(name: "SoftwareLicensing", package: "software-licensing"),
-        .product(name: "SoftwareLicensingKeychain", package: "software-licensing"),
+        .product(name: "SoftwareLicensing", package: "software-licensing")
       ])
   ]
 )
