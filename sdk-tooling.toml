@@ -1,5 +1,5 @@
 [tooling]
-revision = "ed459c7b85d1b3802654a7a06f14ab168d4aa916"
+revision = "bcd6af5612c51a8591f3fd248f42c58854776f7d"
 
 [[native.artifacts]]
 id = "sdk"
@@ -18,6 +18,11 @@ rust_packages = ["software-licensing"]
 framework = "Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64/CSoftwareLicensing.framework"
 header = "software_licensing.h"
 
+[checks.windows]
+c_fixtures = ["crates/ffi/tests/c/abi.c", "fixtures/consumers/c/main.c"]
+c_standard = "c11"
+minimum_windows_build = 26100
+
 [distribution.macos]
 commands = [
   ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
@@ -28,6 +33,5 @@ commands = [
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
-  ["sdk-tooling", "python", "-m", "unittest", "discover", "-s", "distribution/tests"],
-  ["sdk-tooling", "windows", "distribution/verify_windows.py"],
+  ["sdk-tooling", "windows", "accept"],
 ]

@@ -2,13 +2,13 @@ SDK_TOOLING ?= mise run sdk-tooling --
 FRAMEWORK_DIR := $(CURDIR)/Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64
 
 .DEFAULT_GOAL := check
-.PHONY: check check-source check-distribution native prepare-native native-verify check-header generate-header lint test test-rust test-distribution-tools test-c test-consumer test-installed-consumers format clean
+.PHONY: check check-source check-distribution native prepare-native native-verify check-header generate-header lint test test-rust test-c test-consumer test-installed-consumers format clean
 
 check: check-source test test-consumer
 
 check-source: lint test-rust test-c
 
-check-distribution: test-distribution-tools test-c test-installed-consumers
+check-distribution: test-c test-installed-consumers
 
 native: prepare-native
 
@@ -39,9 +39,6 @@ test-consumer: prepare-native
 
 test-installed-consumers: prepare-native
 	$(SDK_TOOLING) rust-c-consumers
-
-test-distribution-tools:
-	$(SDK_TOOLING) python -m unittest discover -s distribution/tests -v
 
 test-rust:
 	cargo test --workspace --locked --offline

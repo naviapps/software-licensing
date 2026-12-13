@@ -20,7 +20,7 @@ Maintainers use [build and acceptance](#build-and-acceptance) and
 | `crates/ffi/tests/c/`       | C ABI tests                                |
 | `Sources/`, `Tests/`        | Swift bindings and tests                   |
 | `fixtures/consumers/`       | Independent SDK clients                    |
-| `distribution/`             | Native acceptance drivers                  |
+| `sdk-tooling.toml`          | Native distribution and consumer checks    |
 | `Artifacts/`, `ThirdParty/` | Generated frameworks and upstream notices  |
 
 ## Products
@@ -478,20 +478,21 @@ gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
 ### Windows native acceptance
 
 Use a clean committed checkout on an owned Windows 11 worker (build 26100 or
-later). Install the pinned Python, uv and cbindgen from [`mise.toml`](mise.toml),
+later). Install the pinned Python and uv from [`mise.toml`](mise.toml),
 host-native Visual Studio C++ tools for the x64 target, and the host-native Rust
 toolchain from [`rust-toolchain.toml`](rust-toolchain.toml) with the
 `x86_64-pc-windows-msvc` target. On ARM64, the x64 test programs run under emulation.
 
 ```powershell
-mise run sdk-tooling -- python distribution/verify_windows.py
+mise run sdk-tooling -- windows accept
 ```
 
-The driver runs the Windows x64 Rust tests and exercises the verified DLL with
-the C ABI and standalone lifecycle fixtures. The Rust lifecycle fixture uses synthetic
-activation, reopen, refresh and deactivation with disposable current-user DPAPI
-storage. Dedicated storage tests cover exact bytes, incorrect namespace entropy
-and invalid input. The DLL, import library, runtime notices and native receipt
+SDK Tooling prepares the pinned cbindgen, runs the Windows x64 Rust tests and
+exercises the verified DLL with the C ABI and standalone lifecycle fixtures.
+The Rust lifecycle fixture uses synthetic activation, reopen, refresh and
+deactivation with disposable current-user DPAPI storage. Dedicated storage tests
+cover exact bytes, incorrect namespace entropy and invalid input. The DLL,
+import library, runtime notices and native receipt
 stay under `.native-build/windows/win-x64/`. The generated public header is
 `crates/ffi/include/software_licensing.h`. Hosted distribution runs the same
 native acceptance on Windows x64.
