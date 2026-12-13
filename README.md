@@ -500,8 +500,9 @@ native acceptance on Windows x64.
 ## License
 
 SoftwareLicensing is available under the [MIT License](LICENSE).
-`ThirdParty/` retains Rust runtime provenance and the LicenseKit notice for the
-storage adapter lineage. SDK Tooling extracts registry dependency notices from
-verified Cargo archives during the build. The macOS framework contains the MIT
-license and original notices in `Resources/ThirdPartyNotices.txt`. The Windows
-native build includes the original notices in its `ThirdParty/` directory.
+`ThirdParty/` retains Rust text notices, their provenance and the LicenseKit notice
+for the storage adapter lineage. SDK Tooling reads registry dependency notices
+from verified Cargo archives and `COPYRIGHT-library.html` from the pinned compiler.
+The macOS framework contains the MIT license and original notices in
+`Resources/ThirdPartyNotices.txt`. The Windows native build includes the
+original notices in its `ThirdParty/` directory.
