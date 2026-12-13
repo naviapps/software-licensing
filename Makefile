@@ -37,7 +37,7 @@ format:
 	$(SDK_TOOLING) quality format
 
 test: prepare-native
-	SDK_TOOLING_LOCAL_FRAMEWORKS=1 swift test -Xswiftc -warnings-as-errors
+	swift test -Xswiftc -warnings-as-errors
 
 test-consumer: prepare-native
 	$(SDK_TOOLING) swift-consumer
