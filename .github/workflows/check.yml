@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    uses: naviapps/sdk-tooling/.github/workflows/check-sdk.yml@b0c195561f91c3c3ecbdcbf3633cb149fd97f1ca
+    uses: naviapps/sdk-tooling/.github/workflows/check-sdk.yml@8d2bb70a4db060f409ea48c281700403c0ee4f2b
     with:
       platform: ${{ inputs.platform || 'all' }}
       prepare-native: true
