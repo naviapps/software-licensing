@@ -397,7 +397,7 @@ the receipt back to the session.
 For C on macOS, [prepare the framework](#swiftpm-installation) at the selected
 revision. Copy the universal `CSoftwareLicensing.framework` from the
 `macos-arm64_x86_64` slice under `Artifacts/CSoftwareLicensing.xcframework` to an
-installation directory alongside the original `ThirdParty/` notices.
+installation directory. Keep its bundled `Resources/ThirdPartyNotices.txt`.
 Include `<CSoftwareLicensing/software_licensing.h>`
 and link the installed framework. With `sdk_install` set to the absolute
 installation directory and your source in `main.c`:
@@ -500,7 +500,8 @@ native acceptance on Windows x64.
 ## License
 
 SoftwareLicensing is available under the [MIT License](LICENSE).
-`ThirdParty/` retains Rust runtime provenance and upstream notices, including the
-previous LicenseKit notice for the storage adapter lineage. The macOS framework
-contains the MIT license and unmodified notices in
-`Resources/ThirdPartyNotices.txt`.
+`ThirdParty/` retains Rust runtime provenance and the LicenseKit notice for the
+storage adapter lineage. SDK Tooling extracts registry dependency notices from
+verified Cargo archives during the build. The macOS framework contains the MIT
+license and original notices in `Resources/ThirdPartyNotices.txt`. The Windows
+native build includes the original notices in its `ThirdParty/` directory.
