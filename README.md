@@ -41,23 +41,12 @@ The SDK does not implement checkout, billing, merchant APIs or license issuance.
 ## Requirements
 
 - Swift 6.3 and macOS 26 or later. The universal framework supports ARM64 and Intel.
-- Rust. Use the toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
+- Rust development uses the toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
 
 ## SwiftPM installation
 
-Check out the published SDK revision in a `software-licensing` directory.
-With Xcode providing Swift 6.3 and the macOS 26 SDK or later, build its native
-framework from the SDK directory:
-
-```sh
-mise trust mise.toml
-mise install
-mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
-mise exec -- cargo fetch --locked
-mise exec -- make prepare-native
-```
-
-Create a sibling `MyApp` directory and save the following as `Package.swift`.
+SwiftPM downloads and verifies the universal framework from the SDK release.
+Save the following as `Package.swift` in your host package.
 
 ```swift
 // swift-tools-version: 6.3
@@ -67,7 +56,7 @@ let package = Package(
   name: "MyApp",
   platforms: [.macOS(.v26)],
   dependencies: [
-    .package(path: "../software-licensing"),
+    .package(url: "https://github.com/naviapps/software-licensing.git", exact: "0.1.0"),
   ],
   targets: [
     .executableTarget(
@@ -399,9 +388,10 @@ and copy the record from `software_licensing_json_persistence_record` before
 destroying the result owner. Write those UTF-8 bytes atomically before sending
 the receipt back to the session.
 
-For C on macOS, [prepare the framework](#swiftpm-installation) at the selected
-revision. Copy the universal `CSoftwareLicensing.framework` from the
-`macos-arm64_x86_64` slice under `Artifacts/CSoftwareLicensing.xcframework` to an
+For C on macOS, download `CSoftwareLicensing.xcframework.zip` from the
+[SDK release](https://github.com/naviapps/software-licensing/releases/tag/v0.1.0)
+and check its SHA-256 against the release's `xcframeworks.json`.
+Copy `CSoftwareLicensing.framework` from the `macos-arm64_x86_64` slice to an
 installation directory. Keep its bundled `Resources/ThirdPartyNotices.txt`.
 Include `<CSoftwareLicensing/software_licensing.h>`
 and link the installed framework. With `sdk_install` set to the absolute
@@ -435,11 +425,13 @@ For Rust changes, use the pinned Rust toolchain and run `cargo fetch --locked`
 and `make check-source` from the repository root. This runs rustfmt, Clippy and
 the workspace tests with Cargo.
 
-On macOS, use the pinned developer tools and Darwin targets from
-[SwiftPM installation](#swiftpm-installation). Run the full contributor gate
-from the SDK root:
+On macOS, review `mise.toml` and run the contributor setup and checks from the SDK root:
 
 ```sh
+mise trust mise.toml
+mise install
+mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
+mise exec -- cargo fetch --locked
 mise exec -- make check
 ```
 
@@ -450,6 +442,8 @@ pins SDK Tooling and records the build policy.
 Set `DEVELOPER_DIR` to select Xcode. Use `mise exec -- make check-bindings`
 for lint and the native C ABI fixture or `mise exec -- make format` to format
 source files.
+For direct SwiftPM builds of an edited checkout, run `mise exec -- make prepare-native`
+then use `SDK_TOOLING_LOCAL_FRAMEWORKS=1 swift build`.
 `make native` aliases `make prepare-native`, which generates or reuses the
 verified framework and receipt under `Artifacts/`. SDK Tooling generates the
 C header and module map under `crates/ffi/` and embeds both in the framework.
