@@ -27,7 +27,9 @@ minimum_windows_build = 26100
 commands = [
   ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
   ["cargo", "fetch", "--locked"],
-  ["make", "check-distribution"],
+  ["sdk-tooling", "xcframework", "--ensure"],
+  ["mise", "run", "_check-c"],
+  ["sdk-tooling", "rust-c-consumers"],
 ]
 
 [distribution.windows]

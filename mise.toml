@@ -1,7 +1,7 @@
 min_version = "2026.10.15"
 
 [settings]
-# Keep the pinned Python ahead of the system copy inside Make recipes.
+# Keep the pinned Python ahead of the system copy inside tasks.
 activate_aggressive = true
 idiomatic_version_file_enable_tools = ["rust"]
 
@@ -23,3 +23,55 @@ uvx --from git+https://github.com/naviapps/sdk-tooling.git@{{ revision }} sdk-to
 python -c "raise SystemExit('Declare a full lowercase SDK Tooling SHA in sdk-tooling.toml')"
 {%- endif -%}
 """
+
+[tasks.check]
+description = "Run the Rust, C ABI and Swift contributor checks"
+depends = ["check-source", "check-bindings", "test", "test-consumer"]
+
+[tasks.check-source]
+description = "Check Rust formatting, lint and tests"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --workspace --all-targets --locked --offline -- -D warnings",
+  "cargo test --workspace --locked --offline",
+]
+
+[tasks.prepare-native]
+description = "Prepare the source-matched macOS framework"
+run = [{ task = "sdk-tooling", args = ["xcframework", "--ensure"] }]
+
+[tasks.check-bindings]
+description = "Lint the SDK and run its C ABI fixture under AddressSanitizer"
+depends = ["prepare-native"]
+run = [
+  { task = "sdk-tooling", args = ["quality", "check"] },
+  { task = "_check-c" },
+]
+
+[tasks._check-c]
+hide = true
+shell = "bash -c"
+run = '''
+set -euo pipefail
+framework_dir="$PWD/Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64"
+work="$(mktemp -d "${TMPDIR:-/tmp}/licensing-abi.XXXXXXXX")"
+trap 'rm -f -- "$work/abi-test"; rmdir -- "$work"' EXIT
+xcrun clang -std=c17 -Wall -Wextra -Werror -fsanitize=address \
+  -I crates/ffi/include crates/ffi/tests/c/abi.c -F "$framework_dir" \
+  -framework CSoftwareLicensing -Xlinker -rpath -Xlinker "$framework_dir" -o "$work/abi-test"
+"$work/abi-test"
+'''
+
+[tasks.test]
+description = "Run strict Swift tests"
+depends = ["prepare-native"]
+run = "swift test -Xswiftc -warnings-as-errors"
+
+[tasks.test-consumer]
+description = "Check the standalone Swift consumer"
+depends = ["prepare-native"]
+run = [{ task = "sdk-tooling", args = ["swift-consumer"] }]
+
+[tasks.check-distribution]
+description = "Run the macOS distribution plan and independent Rust and C clients"
+run = [{ task = "sdk-tooling", args = ["distribution", "check", "--platform", "macos"] }]

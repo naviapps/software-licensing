@@ -54,7 +54,7 @@ mise trust mise.toml
 mise install
 mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
 mise exec -- cargo fetch --locked
-mise exec -- make prepare-native
+mise run prepare-native
 ```
 
 Create a sibling `MyApp` directory and save the following as `Package.swift`.
@@ -432,30 +432,30 @@ at the last revision with the bundled framework and .NET binding.
 ## Build and acceptance
 
 For Rust changes, use the pinned Rust toolchain and run `cargo fetch --locked`
-and `make check-source` from the repository root. This runs rustfmt, Clippy and
-the workspace tests with Cargo.
+followed by `mise run --skip-tools check-source` from the repository root. The
+source check runs rustfmt, Clippy and the workspace tests with Cargo.
 
 On macOS, use the pinned developer tools and Darwin targets from
 [SwiftPM installation](#swiftpm-installation). Run the full contributor gate
 from the SDK root:
 
 ```sh
-mise exec -- make check
+mise run check
 ```
 
-`make check` prepares the local framework, then runs lint, Clippy, Rust and
-strict Swift tests, the C ABI fixture under AddressSanitizer and the independent
+The gate checks Rust and prepares the native framework once for the C ABI
+fixture under AddressSanitizer, strict Swift tests and the independent
 [SwiftPM consumer][swift-consumer]. The [native build declaration](sdk-tooling.toml)
-pins SDK Tooling and records the build policy.
-Set `DEVELOPER_DIR` to select Xcode. Use `mise exec -- make check-bindings`
-for lint and the native C ABI fixture or `mise exec -- make format` to format
-source files.
-`make native` aliases `make prepare-native`, which generates or reuses the
-verified framework and receipt under `Artifacts/`. SDK Tooling generates the
-C header and module map under `crates/ffi/` and embeds both in the framework.
-Run `mise exec -- make generate-header` to generate only the declarations,
-`make check-header` to verify them or `make native-verify` to verify the
-framework and receipt.
+pins SDK Tooling and records the build policy. Set `DEVELOPER_DIR` to select Xcode.
+Use `mise run check-bindings` for lint and the C ABI fixture, or
+`mise run sdk-tooling -- quality format` to format source files.
+
+`mise run prepare-native` generates or reuses the verified framework and receipt
+under `Artifacts/`. SDK Tooling generates the C header and module map under
+`crates/ffi/` and embeds both in the framework. Run
+`mise run sdk-tooling -- c-headers generate` for only the declarations,
+`mise run sdk-tooling -- c-headers check` to verify them, or
+`mise run sdk-tooling -- xcframework --verify` to verify the framework and receipt.
 
 ## Development tooling
 
@@ -467,15 +467,11 @@ storage without using product credentials, a live provider or Keychain items.
 
 ### Distribution checks
 
-On macOS, `mise exec -- make check-distribution` prepares and verifies the framework,
-tests C ownership under AddressSanitizer, tests the distribution driver and
-runs the independent Rust and C consumers. Run `make test-c` to check the
-C ABI fixture by itself.
-
-Use `mise exec -- make test-installed-consumers` from a clean, complete SDK
-checkout. The Rust fixture uses a local mirror of the exact SDK commit. The C
-fixture uses the copied framework, header and notices. Both exercise synthetic
-entitlement with a fixed clock.
+On macOS, run `mise run check-distribution` from a clean, complete SDK checkout.
+It prepares and verifies the framework, tests C ownership under AddressSanitizer,
+and runs the independent Rust and C consumers. The Rust fixture uses a local
+mirror of the exact SDK commit. The C fixture uses the copied framework, header
+and notices. Both exercise synthetic entitlement with a fixed clock.
 
 Maintainers can run the macOS and Windows x64 distribution gates in the
 SDK Tooling repository. Run this from the intended commit on `main`:
