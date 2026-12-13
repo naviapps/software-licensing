@@ -2,11 +2,14 @@ SDK_TOOLING ?= mise run sdk-tooling --
 FRAMEWORK_DIR := $(CURDIR)/Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64
 
 .DEFAULT_GOAL := check
-.PHONY: check check-source check-distribution native prepare-native native-verify check-header generate-header lint test test-rust test-c test-consumer test-installed-consumers format clean
+.PHONY: check check-source check-bindings check-distribution native prepare-native native-verify check-header generate-header lint lint-rust test test-rust test-c test-consumer test-installed-consumers format clean
 
-check: check-source test test-consumer
+check: check-source check-bindings test test-consumer
 
-check-source: lint test-rust test-c
+check-source: lint-rust test-rust
+	cargo fmt --all -- --check
+
+check-bindings: lint test-c
 
 check-distribution: test-c test-installed-consumers
 
@@ -24,8 +27,10 @@ check-header:
 generate-header:
 	$(SDK_TOOLING) c-headers generate
 
-lint:
+lint: lint-rust
 	$(SDK_TOOLING) quality check
+
+lint-rust:
 	cargo clippy --workspace --all-targets --locked --offline -- -D warnings
 
 format:

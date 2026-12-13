@@ -431,6 +431,10 @@ at the last revision with the bundled framework and .NET binding.
 
 ## Build and acceptance
 
+For Rust changes, use the pinned Rust toolchain and run `cargo fetch --locked`
+and `make check-source` from the repository root. This runs rustfmt, Clippy and
+the workspace tests with Cargo.
+
 On macOS, use the pinned developer tools and Darwin targets from
 [SwiftPM installation](#swiftpm-installation). Run the full contributor gate
 from the SDK root:
@@ -443,8 +447,9 @@ mise exec -- make check
 strict Swift tests, the C ABI fixture under AddressSanitizer and the independent
 [SwiftPM consumer][swift-consumer]. The [native build declaration](sdk-tooling.toml)
 pins SDK Tooling and records the build policy.
-Set `DEVELOPER_DIR` to select Xcode. Use `mise exec -- make lint` or
-`mise exec -- make format` for source maintenance.
+Set `DEVELOPER_DIR` to select Xcode. Use `mise exec -- make check-bindings`
+for lint and the native C ABI fixture or `mise exec -- make format` to format
+source files.
 `make native` aliases `make prepare-native`, which generates or reuses the
 verified framework and receipt under `Artifacts/`. SDK Tooling generates the
 C header and module map under `crates/ffi/` and embeds both in the framework.
