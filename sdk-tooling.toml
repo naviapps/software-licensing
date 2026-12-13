@@ -1,5 +1,5 @@
 [tooling]
-revision = "b0c195561f91c3c3ecbdcbf3633cb149fd97f1ca"
+revision = "3bf06508d00063ed7bce831b25cbe5a02131b6b2"
 
 [[native.artifacts]]
 id = "sdk"
@@ -25,8 +25,7 @@ minimum_windows_build = 26100
 
 [distribution.macos]
 commands = [
-  ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
-  ["cargo", "fetch", "--locked"],
+  ["sdk-tooling", "distribution", "prepare-rust"],
   ["sdk-tooling", "xcframework", "--ensure"],
   ["mise", "run", "_check-c"],
   ["sdk-tooling", "rust-c-consumers"],
@@ -34,6 +33,6 @@ commands = [
 
 [distribution.windows]
 commands = [
-  ["rustup", "install", "--no-self-update"],
+  ["sdk-tooling", "distribution", "prepare-rust"],
   ["sdk-tooling", "windows", "accept"],
 ]
