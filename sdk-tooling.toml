@@ -1,5 +1,5 @@
 [tooling]
-revision = "3bf06508d00063ed7bce831b25cbe5a02131b6b2"
+revision = "8770f6a2f792cafbc93e3f899a2a02910775566b"
 
 [[native.artifacts]]
 id = "sdk"
@@ -9,6 +9,11 @@ minimum_macos = "26.0"
 [checks.swift]
 executable = "CoreLifecycleConsumer"
 inputs = ["Package.swift", "Sources", "Artifacts", "ThirdParty", "LICENSE"]
+
+[checks.bindings]
+abi_fixture = "crates/ffi/tests/c/abi.c"
+macos_c_standard = "c17"
+macos_address_sanitizer = true
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/software-licensing.git"
@@ -27,7 +32,7 @@ minimum_windows_build = 26100
 commands = [
   ["sdk-tooling", "distribution", "prepare-rust"],
   ["sdk-tooling", "xcframework", "--ensure"],
-  ["mise", "run", "_check-c"],
+  ["sdk-tooling", "check-binding", "c"],
   ["sdk-tooling", "rust-c-consumers"],
 ]
 

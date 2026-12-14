@@ -45,22 +45,8 @@ description = "Lint the SDK and run its C ABI fixture under AddressSanitizer"
 depends = ["prepare-native"]
 run = [
   { task = "sdk-tooling", args = ["quality", "check"] },
-  { task = "_check-c" },
+  { task = "sdk-tooling", args = ["check-binding", "c"] },
 ]
-
-[tasks._check-c]
-hide = true
-shell = "bash -c"
-run = '''
-set -euo pipefail
-framework_dir="$PWD/Artifacts/CSoftwareLicensing.xcframework/macos-arm64_x86_64"
-work="$(mktemp -d "${TMPDIR:-/tmp}/licensing-abi.XXXXXXXX")"
-trap 'rm -f -- "$work/abi-test"; rmdir -- "$work"' EXIT
-xcrun clang -std=c17 -Wall -Wextra -Werror -fsanitize=address \
-  -I crates/ffi/include crates/ffi/tests/c/abi.c -F "$framework_dir" \
-  -framework CSoftwareLicensing -Xlinker -rpath -Xlinker "$framework_dir" -o "$work/abi-test"
-"$work/abi-test"
-'''
 
 [tasks.test]
 description = "Run strict Swift tests"
