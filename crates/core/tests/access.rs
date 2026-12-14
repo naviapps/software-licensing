@@ -1,5 +1,7 @@
-use serde_json::{Value, json};
-use software_licensing::{AccessInput, Activation, ErrorCode, Failure, Operation, access_reply};
+use software_licensing::{
+    AccessInput, Activation, ErrorCode, Failure, MutationOutcome, Operation, ProviderReply,
+    Validation, access_reply,
+};
 
 fn input(
     operation: Operation,
@@ -29,34 +31,48 @@ fn matching_activation() -> Activation {
 }
 
 #[track_caller]
-fn expect_reply(input: AccessInput, reply: Value) {
-    assert_eq!(
-        serde_json::to_value(access_reply(input).unwrap()).unwrap(),
-        json!({ "needsAccessCheck": reply.is_null(), "reply": reply }),
-    );
+fn expect_reply(input: AccessInput, reply: Option<ProviderReply>) {
+    assert_eq!(access_reply(input).unwrap(), reply);
 }
 
-fn rejected(code: &str) -> Value {
-    json!({
-        "kind": "failed",
-        "failure": { "code": code, "mutationOutcome": "notApplied" },
+fn rejected(code: ErrorCode) -> Option<ProviderReply> {
+    Some(ProviderReply::Failed {
+        failure: Failure {
+            mutation_outcome: Some(MutationOutcome::NotApplied),
+            ..Failure::new(code)
+        },
+    })
+}
+
+fn activated(source: &str, plan: &str) -> Option<ProviderReply> {
+    Some(ProviderReply::Activated {
+        activation: Activation {
+            source: source.into(),
+            plan_identifier: plan.into(),
+            activated_at: 2000.0,
+            license_key: None,
+            activation_identifier: None,
+            expires_at: None,
+        },
+    })
+}
+
+fn validated(is_valid: bool) -> Option<ProviderReply> {
+    Some(ProviderReply::Validated {
+        validation: Validation {
+            is_valid,
+            plan_identifier: None,
+            expires_at: None,
+        },
     })
 }
 
 #[test]
 fn activation_checks_access_and_returns_a_current_credential_free_record() {
-    let activated = json!({
-        "kind": "activated",
-        "activation": {
-            "source": "host-membership",
-            "planIdentifier": "paid",
-            "activatedAt": 2000.0,
-        }
-    });
     for (access, expected) in [
-        (None, json!(null)),
-        (Some(false), rejected("invalidLicense")),
-        (Some(true), activated),
+        (None, None),
+        (Some(false), rejected(ErrorCode::InvalidLicense)),
+        (Some(true), activated("host-membership", "paid")),
     ] {
         expect_reply(input(Operation::Activate, None, access), expected);
     }
@@ -70,18 +86,17 @@ fn activation_rejects_key_requests_even_if_the_host_reports_access() {
                 license_key: Some("TEST-KEY".into()),
                 ..input(Operation::Activate, None, access)
             },
-            rejected("invalidLicenseKey"),
+            rejected(ErrorCode::InvalidLicenseKey),
         );
     }
 }
 
 #[test]
 fn validation_checks_access_for_matching_records_and_deactivation_never_checks_access() {
-    let validated = json!({ "kind": "validated", "validation": { "isValid": true } });
     for (access, expected) in [
-        (None, json!(null)),
-        (Some(false), rejected("invalidLicense")),
-        (Some(true), validated),
+        (None, None),
+        (Some(false), rejected(ErrorCode::InvalidLicense)),
+        (Some(true), validated(true)),
     ] {
         expect_reply(
             input(Operation::Validate, Some(matching_activation()), access),
@@ -89,7 +104,7 @@ fn validation_checks_access_for_matching_records_and_deactivation_never_checks_a
         );
         expect_reply(
             input(Operation::Deactivate, Some(matching_activation()), access),
-            json!({ "kind": "deactivated" }),
+            Some(ProviderReply::Deactivated),
         );
     }
 }
@@ -106,18 +121,15 @@ fn existing_callback_records_keep_the_hosts_chosen_source_and_plan() {
     existing.plan_identifier = "setapp".into();
     expect_reply(
         request(Operation::Validate, Some(existing.clone()), None),
-        json!(null),
+        None,
     );
     expect_reply(
         request(Operation::Validate, Some(existing), Some(true)),
-        json!({"kind": "validated", "validation": {"isValid": true}}),
+        validated(true),
     );
     expect_reply(
         request(Operation::Activate, None, Some(true)),
-        json!({
-            "kind": "activated",
-            "activation": {"source": "setapp", "planIdentifier": "setapp", "activatedAt": 2000.0}
-        }),
+        activated("setapp", "setapp"),
     );
 }
 
@@ -144,11 +156,11 @@ fn validation_and_deactivation_reject_mismatched_records_without_checking_access
         for access in [None, Some(true)] {
             expect_reply(
                 input(Operation::Validate, activation.clone(), access),
-                json!({ "kind": "validated", "validation": { "isValid": false } }),
+                validated(false),
             );
             expect_reply(
                 input(Operation::Deactivate, activation.clone(), access),
-                rejected("invalidLicense"),
+                rejected(ErrorCode::InvalidLicense),
             );
         }
     }

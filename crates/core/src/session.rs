@@ -1,18 +1,10 @@
 use crate::persistence::RecordAccess;
 use crate::*;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cell::Cell;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-#[derive(Deserialize)]
-#[serde(
-    tag = "command",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
 pub enum Command {
     Restore {
         policy: Policy,
@@ -49,7 +41,6 @@ pub enum Command {
         now: f64,
     },
     Refresh {
-        #[serde(default)]
         only_if_due: bool,
         now: f64,
     },
@@ -74,12 +65,7 @@ pub enum Command {
         now: f64,
     },
 }
-#[derive(Clone, Serialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone)]
 pub enum Effect {
     Provider {
         id: u64,
@@ -107,13 +93,7 @@ impl std::fmt::Debug for Effect {
         }
     }
 }
-#[derive(Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
+#[derive(Debug, PartialEq)]
 pub enum ProviderReply {
     Activated { activation: Activation },
     Validated { validation: Validation },
@@ -123,14 +103,12 @@ pub enum ProviderReply {
 
 /// An outcome from a host effect that has already run.
 pub enum EffectCompletion {
-    /// An invalid provider payload has no decoded reply.
-    Provider(Option<ProviderReply>),
+    Provider(ProviderReply),
     Persisted(bool),
 }
 /// Final refresh decision. Validation outcomes describe access after persistence,
 /// evaluated at completion time. Failures without a completed decision return an error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LicenseRefreshOutcome {
     Validated,
     GracePeriod,
@@ -145,88 +123,13 @@ pub enum LicenseRefreshOutcome {
     SkippedNotDue,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct Reply {
     pub state: State,
     pub effect: Option<Effect>,
     pub outcome: Option<LicenseRefreshOutcome>,
     pub error: Option<Failure>,
     pub needs_refresh: bool,
-}
-
-impl Reply {
-    /// Encode host metadata and the optional UTF-8 record as independent buffers.
-    /// A persistence effect contains the receipt ID in the metadata. Save the
-    /// accompanying record bytes once before acknowledging that receipt.
-    pub fn into_wire_parts(self) -> (Zeroizing<Vec<u8>>, Option<Zeroizing<Vec<u8>>>) {
-        self.encode_wire_parts(None::<fn(u64, Operation, Option<String>, Option<Activation>)>)
-    }
-
-    /// Transfer the provider request to a native executor and expose only its
-    /// receipt ID in host metadata. Persistence uses the same separate record.
-    pub fn into_native_provider_wire_parts(
-        self,
-        receive_provider: impl FnOnce(u64, Operation, Option<String>, Option<Activation>),
-    ) -> (Zeroizing<Vec<u8>>, Option<Zeroizing<Vec<u8>>>) {
-        self.encode_wire_parts(Some(receive_provider))
-    }
-
-    fn encode_wire_parts(
-        mut self,
-        receive_provider: Option<impl FnOnce(u64, Operation, Option<String>, Option<Activation>)>,
-    ) -> (Zeroizing<Vec<u8>>, Option<Zeroizing<Vec<u8>>>) {
-        let (receipt, record) = match (self.effect.take(), receive_provider) {
-            (Some(Effect::Persist { id, record }), _) => {
-                (("persist", id), Some(encode_reply(&record)))
-            }
-            (
-                Some(Effect::Provider {
-                    id,
-                    operation,
-                    license_key,
-                    activation,
-                }),
-                Some(receive_provider),
-            ) => {
-                receive_provider(id, operation, license_key, activation);
-                (("provider", id), None)
-            }
-            (effect, _) => {
-                self.effect = effect;
-                return (encode_reply(&self), None);
-            }
-        };
-        #[derive(Serialize)]
-        struct Receipt {
-            kind: &'static str,
-            id: u64,
-        }
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct WireReply {
-            state: State,
-            effect: Receipt,
-            outcome: Option<LicenseRefreshOutcome>,
-            error: Option<Failure>,
-            needs_refresh: bool,
-        }
-        let (kind, id) = receipt;
-        (
-            encode_reply(&WireReply {
-                state: self.state,
-                effect: Receipt { kind, id },
-                outcome: self.outcome,
-                error: self.error,
-                needs_refresh: self.needs_refresh,
-            }),
-            record,
-        )
-    }
-}
-
-fn encode_reply(value: &impl Serialize) -> Zeroizing<Vec<u8>> {
-    Zeroizing::new(serde_json::to_vec(value).expect("finite licensing output"))
 }
 
 struct Pending {
@@ -303,7 +206,7 @@ impl InFlight {
 
 enum ProviderReceipt {
     AwaitingHost(ProviderReply),
-    AwaitingTime(Option<ProviderReply>),
+    AwaitingTime(ProviderReply),
 }
 
 /// A serialized session. No network, clock, keychain or UI dependencies.
@@ -391,7 +294,7 @@ impl Session {
         } else {
             reply
         };
-        self.complete_effect(id, EffectCompletion::Provider(Some(reply)), now)
+        self.complete_effect(id, EffectCompletion::Provider(reply), now)
     }
 
     /// Acknowledge a finished effect. A missing or invalid timestamp keeps its
@@ -464,20 +367,15 @@ impl Session {
         self.observe(now);
         match completion {
             EffectCompletion::Persisted(success) => self.finish_write(id, success, now),
-            EffectCompletion::Provider(result) => {
-                let reply = result
-                    .ok_or_else(|| Failure::new(ErrorCode::InvalidData))
-                    .and_then(|result| self.receive_provider(id, result, now));
-                match reply {
-                    Ok(reply) => Ok(reply),
-                    Err(failure) => {
-                        // Release the lease without dropping the mutation journal.
-                        // Publish the resulting idle state with the original failure.
-                        self.release_provider(id)?;
-                        Ok(self.reply(now, None, None, Some(failure)))
-                    }
+            EffectCompletion::Provider(result) => match self.receive_provider(id, result, now) {
+                Ok(reply) => Ok(reply),
+                Err(failure) => {
+                    // Release the lease without dropping the mutation journal.
+                    // Publish the resulting idle state with the original failure.
+                    self.release_provider(id)?;
+                    Ok(self.reply(now, None, None, Some(failure)))
                 }
-            }
+            },
         }
     }
 

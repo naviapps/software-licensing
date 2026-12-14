@@ -1,8 +1,72 @@
-use serde_json::json;
+use serde_json::{Value, json};
 use software_licensing::*;
 
-fn call(s: &mut Session, value: serde_json::Value) -> Reply {
-    s.dispatch(serde_json::from_value(value).unwrap()).unwrap()
+#[track_caller]
+fn call(s: &mut Session, command: Command) -> Reply {
+    s.dispatch(command).unwrap()
+}
+
+#[track_caller]
+fn restore_session(
+    session: &mut Session,
+    policy: Policy,
+    record: Option<Value>,
+    now: f64,
+) -> Reply {
+    call(
+        session,
+        Command::Restore {
+            policy,
+            record,
+            now,
+        },
+    )
+}
+
+#[track_caller]
+fn refresh(session: &mut Session, now: f64) -> Reply {
+    call(
+        session,
+        Command::Refresh {
+            only_if_due: false,
+            now,
+        },
+    )
+}
+
+#[track_caller]
+fn refresh_if_due(session: &mut Session, now: f64) -> Reply {
+    call(
+        session,
+        Command::Refresh {
+            only_if_due: true,
+            now,
+        },
+    )
+}
+
+#[track_caller]
+fn activate(session: &mut Session, license_key: Option<&str>, now: f64) -> Reply {
+    call(
+        session,
+        Command::Activate {
+            license_key: license_key.map(str::to_owned),
+            now,
+        },
+    )
+}
+
+#[track_caller]
+fn adopt_verified(session: &mut Session, activation: Activation, now: f64) -> Reply {
+    call(
+        session,
+        Command::AdoptExternallyVerifiedActivation { activation, now },
+    )
+}
+
+#[track_caller]
+fn complete_provider(session: &mut Session, id: u64, result: ProviderReply, now: f64) -> Reply {
+    call(session, Command::Provider { id, result, now })
 }
 
 #[track_caller]
@@ -28,17 +92,11 @@ fn resumed_provider_is_due(
     expected_operation: Operation,
 ) -> u64 {
     for now in [deadline - 1.0, deadline - 0.25] {
-        let skipped = call(
-            session,
-            json!({"command":"refresh","onlyIfDue":true,"now":now}),
-        );
+        let skipped = refresh_if_due(session, now);
         assert_eq!(skipped.outcome, Some(LicenseRefreshOutcome::SkippedNotDue));
         assert!(skipped.effect.is_none() && !skipped.needs_refresh);
     }
-    let due = call(
-        session,
-        json!({"command":"refresh","onlyIfDue":true,"now":deadline}),
-    );
+    let due = refresh_if_due(session, deadline);
     let Some(Effect::Provider {
         id,
         operation,
@@ -55,31 +113,29 @@ fn resumed_provider_is_due(
 
 fn session() -> Session {
     let mut s = Session::default();
-    call(
-        &mut s,
-        json!({"command":"restore","policy":Policy::default(),"now":1000}),
-    );
+    restore_session(&mut s, Policy::default(), None, 1000.0);
     s
 }
 
 #[test]
 fn activation_intent_is_durable_before_provider_and_unknown_results_never_replay() {
     let mut s = session();
-    let prepared = call(
-        &mut s,
-        json!({"command":"activate","licenseKey":"PRIVATE-KEY","now":1000}),
-    );
+    let prepared = activate(&mut s, Some("PRIVATE-KEY"), 1000.0);
     assert!(matches!(prepared.effect, Some(Effect::Persist { .. })));
     let failed = fail_persistence(&mut s, prepared, 1000.0);
     assert_eq!(failed.error.unwrap().code, ErrorCode::StorageFailure);
-    let retry = call(&mut s, json!({"command":"retryPersistence","now":1000}));
+    let retry = call(&mut s, Command::RetryPersistence { now: 1000.0 });
     let (_, record) = persist_effect(&retry);
     let before_request = serde_json::to_value(record).unwrap();
     let start = persist(&mut s, retry, 1000.0);
     let (id, _) = provider_effect(&start);
-    let unknown = call(
+    let unknown = complete_provider(
         &mut s,
-        json!({"command":"provider","id":id,"result":{"kind":"failed","failure":{"code":"transportFailure"}},"now":1001}),
+        id,
+        ProviderReply::Failed {
+            failure: Failure::new(ErrorCode::TransportFailure),
+        },
+        1001.0,
     );
     let (_, record) = persist_effect(&unknown);
     let after_failure = serde_json::to_value(record).unwrap();
@@ -93,20 +149,25 @@ fn activation_intent_is_durable_before_provider_and_unknown_results_never_replay
     );
     for record in [before_request, after_failure] {
         let mut restarted = Session::default();
-        call(
-            &mut restarted,
-            json!({"command":"restore","policy":Policy::default(),"record":record,"now":1002}),
-        );
-        for command in ["activate", "refresh", "deactivate"] {
-            let error = restarted
-                .dispatch(serde_json::from_value(json!({"command":command,"now":1002})).unwrap())
-                .unwrap_err();
+        restore_session(&mut restarted, Policy::default(), Some(record), 1002.0);
+        for command in [
+            Command::Activate {
+                license_key: None,
+                now: 1002.0,
+            },
+            Command::Refresh {
+                only_if_due: false,
+                now: 1002.0,
+            },
+            Command::Deactivate { now: 1002.0 },
+        ] {
+            let error = restarted.dispatch(command).unwrap_err();
             assert_eq!(error.code, ErrorCode::ActivationPending);
         }
-        assert!(!call(&mut restarted, json!({"command":"needsRefresh","now":1002})).needs_refresh);
+        assert!(!call(&mut restarted, Command::NeedsRefresh { now: 1002.0 }).needs_refresh);
         let resolved = call(
             &mut restarted,
-            json!({"command":"confirmActivationNotAppliedAfterExternalVerification","now":1002}),
+            Command::ConfirmActivationNotAppliedAfterExternalVerification { now: 1002.0 },
         );
         assert!(
             !persist(&mut restarted, resolved, 1002.0)
@@ -129,10 +190,7 @@ fn failed_activation_result_write_preserves_mutation_evidence_until_retry_and_re
         let verified_activation = activation();
         let key = verified_activation.license_key.clone().unwrap();
         let now = 1000.0;
-        let intent = call(
-            &mut session,
-            json!({"command":"activate","licenseKey":key,"now":now}),
-        );
+        let intent = activate(&mut session, Some(&key), now);
         let started = persist(&mut session, intent, now);
         let (id, operation) = provider_effect(&started);
         assert_eq!(operation, Operation::Activate);
@@ -188,10 +246,7 @@ fn failed_activation_result_write_preserves_mutation_evidence_until_retry_and_re
         let mut restarted = Session::default();
         restarted.stage_stored_record(&candidate).unwrap();
         let now = now + 2.0;
-        let restored = call(
-            &mut restarted,
-            json!({"command":"restore","policy":Policy::default(),"now":now}),
-        );
+        let restored = restore_session(&mut restarted, Policy::default(), None, now);
         assert_eq!(restored.state, saved.state);
         assert!(restored.effect.is_none() && restored.error.is_none());
         let next = restarted.dispatch(Command::Activate {
@@ -220,26 +275,26 @@ fn failed_activation_result_write_preserves_mutation_evidence_until_retry_and_re
 #[test]
 fn externally_verified_recovery_must_match_the_pending_key() {
     let mut s = session();
-    let prepared = call(
-        &mut s,
-        json!({"command":"activate","licenseKey":"PRIVATE-KEY","now":1000}),
-    );
+    let prepared = activate(&mut s, Some("PRIVATE-KEY"), 1000.0);
     let (_, record) = persist_effect(&prepared);
     let record = serde_json::to_value(record).unwrap();
     persist(&mut s, prepared, 1000.0);
     let mut restarted = Session::default();
-    call(
-        &mut restarted,
-        json!({"command":"restore","policy":Policy::default(),"record":record,"now":1001}),
-    );
+    restore_session(&mut restarted, Policy::default(), Some(record), 1001.0);
     let mut foreign = activation();
     foreign.license_key = Some("other-key".into());
-    assert_eq!(restarted.dispatch(serde_json::from_value(json!({"command":"adoptExternallyVerifiedActivation","activation":foreign,"now":1001})).unwrap()).unwrap_err().code, ErrorCode::InvalidLicense);
-    assert!(restarted.snapshot(1001.0).has_pending_activation);
-    let recovered = call(
-        &mut restarted,
-        json!({"command":"adoptExternallyVerifiedActivation","activation":activation(),"now":1001}),
+    assert_eq!(
+        restarted
+            .dispatch(Command::AdoptExternallyVerifiedActivation {
+                activation: foreign,
+                now: 1001.0
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidLicense
     );
+    assert!(restarted.snapshot(1001.0).has_pending_activation);
+    let recovered = adopt_verified(&mut restarted, activation(), 1001.0);
     let saved = persist(&mut restarted, recovered, 1001.0);
     assert!(saved.state.plan.is_licensed);
     assert!(!saved.state.has_pending_activation);
@@ -508,10 +563,7 @@ fn observed_expiry_cannot_be_reversed_by_wall_clock_but_verified_renewal_recover
     let mut s = session();
     let mut a = activation();
     a.expires_at = Some(1500.0);
-    let r = call(
-        &mut s,
-        json!({"command":"adoptExternallyVerifiedActivation","activation":a,"now":1000}),
-    );
+    let r = adopt_verified(&mut s, a, 1000.0);
     persist(&mut s, r, 1000.0);
     assert_eq!(s.snapshot(1600.0).status, Status::Expired);
     let rollback = s.snapshot(1400.0);
@@ -532,25 +584,20 @@ fn reload_admission_preserves_observed_expiry_until_time_or_authority_recovers()
     let mut s = session();
     let mut a = activation();
     a.expires_at = Some(1500.0);
-    let reply = call(
-        &mut s,
-        json!({"command":"adoptExternallyVerifiedActivation","activation":a,"now":1000}),
-    );
+    let reply = adopt_verified(&mut s, a, 1000.0);
     persist(&mut s, reply, 1000.0);
     assert_eq!(s.snapshot(1600.0).status, Status::Expired);
     for now in [1400.0, 1599.5] {
-        let error = s
-            .dispatch(serde_json::from_value(json!({"command":"checkReload","now":now})).unwrap())
-            .unwrap_err();
+        let error = s.dispatch(Command::CheckReload { now }).unwrap_err();
         assert_eq!(error.code, ErrorCode::ClockRollback);
         assert!(!s.snapshot(now).plan.is_licensed);
     }
-    let admitted = call(&mut s, json!({"command":"checkReload","now":1600}));
+    let admitted = call(&mut s, Command::CheckReload { now: 1600.0 });
     assert!(admitted.effect.is_none() && !admitted.state.plan.is_licensed);
     let renewal = validation(&mut s, true, Some(3000.0), 1400.0);
     persist(&mut s, renewal, 1400.0);
     assert!(
-        call(&mut s, json!({"command":"checkReload","now":1400}))
+        call(&mut s, Command::CheckReload { now: 1400.0 })
             .state
             .plan
             .is_licensed
@@ -560,10 +607,10 @@ fn reload_admission_preserves_observed_expiry_until_time_or_authority_recovers()
 #[test]
 fn reload_admission_never_discards_provider_or_persistence_ownership() {
     let mut s = session();
-    let pending = call(&mut s, json!({"command":"activate","now":1000}));
+    let pending = activate(&mut s, None, 1000.0);
     let rejected = |s: &mut Session| {
         let error = s
-            .dispatch(serde_json::from_value(json!({"command":"checkReload","now":1000})).unwrap())
+            .dispatch(Command::CheckReload { now: 1000.0 })
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::OperationInProgress);
     };
@@ -616,24 +663,15 @@ fn validation_cooldown_survives_restore_and_keeps_the_original_grace_deadline() 
     };
     for (retry_after, deadline) in [(None, 2060.0), (Some(10), 2060.0), (Some(120), 2120.0)] {
         let mut original = Session::default();
-        call(
-            &mut original,
-            json!({"command":"restore","policy":policy,"now":2000}),
-        );
-        let adoption = call(
-            &mut original,
-            json!({"command":"adoptExternallyVerifiedActivation","activation":activation(),"now":2000}),
-        );
+        restore_session(&mut original, policy.clone(), None, 2000.0);
+        let adoption = adopt_verified(&mut original, activation(), 2000.0);
         let active = persist(&mut original, adoption, 2000.0);
         assert_eq!(active.state.next_refresh_at, Some(5600.0));
-        let early = call(
-            &mut original,
-            json!({"command":"refresh","onlyIfDue":true,"now":2000}),
-        );
+        let early = refresh_if_due(&mut original, 2000.0);
         assert_eq!(early.outcome, Some(LicenseRefreshOutcome::SkippedNotDue));
         assert!(early.effect.is_none() && !early.needs_refresh);
 
-        let request = call(&mut original, json!({"command":"refresh","now":2000}));
+        let request = refresh(&mut original, 2000.0);
         let (id, operation) = provider_effect(&request);
         assert_eq!(operation, Operation::Validate);
         let rate_limit = Failure {
@@ -641,9 +679,13 @@ fn validation_cooldown_survives_restore_and_keeps_the_original_grace_deadline() 
             retry_after_seconds: retry_after,
             ..Failure::new(ErrorCode::RateLimited)
         };
-        let failed = call(
+        let failed = complete_provider(
             &mut original,
-            json!({"command":"provider","id":id,"result":{"kind":"failed","failure":rate_limit},"now":2000}),
+            id,
+            ProviderReply::Failed {
+                failure: rate_limit,
+            },
+            2000.0,
         );
         let (_, record) = persist_effect(&failed);
         assert_eq!(record.next_refresh_at, Some(deadline));
@@ -655,16 +697,21 @@ fn validation_cooldown_survives_restore_and_keeps_the_original_grace_deadline() 
 
         let mut restarted = Session::default();
         restarted.stage_stored_record(&stored).unwrap();
-        let restored = call(
-            &mut restarted,
-            json!({"command":"restore","policy":policy,"now":2000}),
-        );
+        let restored = restore_session(&mut restarted, policy.clone(), None, 2000.0);
         assert!(restored.effect.is_none() && restored.error.is_none());
         assert_eq!(restored.state, saved.state);
         let id = resumed_provider_is_due(&mut restarted, deadline, Operation::Validate);
-        let renewal = call(
+        let renewal = complete_provider(
             &mut restarted,
-            json!({"command":"provider","id":id,"result":{"kind":"validated","validation":{"isValid":true}},"now":deadline}),
+            id,
+            ProviderReply::Validated {
+                validation: Validation {
+                    is_valid: true,
+                    plan_identifier: None,
+                    expires_at: None,
+                },
+            },
+            deadline,
         );
         let committed = persist(&mut restarted, renewal, deadline);
         assert_eq!(committed.outcome, Some(LicenseRefreshOutcome::Validated));
@@ -673,11 +720,7 @@ fn validation_cooldown_survives_restore_and_keeps_the_original_grace_deadline() 
 
         // Manual refresh remains an explicit request during an automatic cooldown.
         assert!(matches!(
-            call(
-                &mut original,
-                json!({"command":"refresh","now":deadline - 1.0})
-            )
-            .effect,
+            refresh(&mut original, deadline - 1.0).effect,
             Some(Effect::Provider {
                 operation: Operation::Validate,
                 ..
@@ -690,11 +733,19 @@ fn validation_cooldown_survives_restore_and_keeps_the_original_grace_deadline() 
 fn automatic_refresh_honors_saved_failure_cooldown_during_clock_rollback() {
     let mut s = activated();
     s.snapshot(2000.0);
-    let request = call(&mut s, json!({"command":"refresh","now":1500}));
+    let request = refresh(&mut s, 1500.0);
     let (id, _) = provider_effect(&request);
-    let failed = call(
+    let failed = complete_provider(
         &mut s,
-        json!({"command":"provider","id":id,"result":{"kind":"failed","failure":{"code":"rateLimited","statusCode":429,"retryAfterSeconds":120}},"now":1500}),
+        id,
+        ProviderReply::Failed {
+            failure: Failure {
+                status_code: Some(429),
+                retry_after_seconds: Some(120),
+                ..Failure::new(ErrorCode::RateLimited)
+            },
+        },
+        1500.0,
     );
     let (_, record) = persist_effect(&failed);
     assert_eq!(record.observed_at, Some(2000.0));
@@ -706,30 +757,21 @@ fn automatic_refresh_honors_saved_failure_cooldown_during_clock_rollback() {
     assert!(!saved.needs_refresh);
 
     let mut restarted = Session::default();
-    let restored = call(
-        &mut restarted,
-        json!({"command":"restore","record":stored,"policy":Policy::default(),"now":1500}),
-    );
+    let restored = restore_session(&mut restarted, Policy::default(), Some(stored), 1500.0);
     assert!(restored.effect.is_none());
     assert!(!restored.needs_refresh);
     for target in [&mut s, &mut restarted] {
         for now in [1500.0, 1619.0] {
-            let eligibility = call(target, json!({"command":"needsRefresh","now":now}));
+            let eligibility = call(target, Command::NeedsRefresh { now });
             assert!(!eligibility.needs_refresh);
-            let skipped = call(
-                target,
-                json!({"command":"refresh","onlyIfDue":true,"now":now}),
-            );
+            let skipped = refresh_if_due(target, now);
             assert_eq!(skipped.outcome, Some(LicenseRefreshOutcome::SkippedNotDue));
             assert!(skipped.effect.is_none());
             assert_eq!(skipped.state.next_refresh_at, Some(1620.0));
             assert_eq!(skipped.state.status, Status::Invalid);
             assert!(!skipped.state.plan.is_licensed);
         }
-        let due = call(
-            target,
-            json!({"command":"refresh","onlyIfDue":true,"now":1620}),
-        );
+        let due = refresh_if_due(target, 1620.0);
         assert!(matches!(
             due.effect,
             Some(Effect::Provider {
@@ -799,10 +841,7 @@ fn version_one_records_upgrade_in_memory_and_keep_the_next_due_refresh() {
     ] {
         let mut s = Session::default();
         s.stage_stored_record(&encoded).unwrap();
-        let restored = call(
-            &mut s,
-            json!({"command":"restore","policy":Policy::default(),"now": LAST_VALIDATED_AT - 0.25}),
-        );
+        let restored = restore_session(&mut s, Policy::default(), None, LAST_VALIDATED_AT - 0.25);
         assert!(restored.effect.is_none() && restored.error.is_none());
         assert!(restored.state.plan.is_licensed && restored.state.has_activation);
         assert_eq!(
@@ -838,21 +877,17 @@ fn version_one_records_upgrade_in_memory_and_keep_the_next_due_refresh() {
         );
         let idle_retry = call(
             &mut s,
-            json!({"command":"retryPersistence","now": LAST_VALIDATED_AT + 100.0}),
+            Command::RetryPersistence {
+                now: LAST_VALIDATED_AT + 100.0,
+            },
         );
         assert_eq!(idle_retry.state.next_refresh_at, Some(FIRST_REFRESH_DUE));
         assert!(idle_retry.effect.is_none() && !idle_retry.needs_refresh);
 
-        let not_due = call(
-            &mut s,
-            json!({"command":"refresh","onlyIfDue":true,"now": FIRST_REFRESH_DUE - 1.0}),
-        );
+        let not_due = refresh_if_due(&mut s, FIRST_REFRESH_DUE - 1.0);
         assert_eq!(not_due.outcome, Some(LicenseRefreshOutcome::SkippedNotDue));
         assert!(not_due.effect.is_none() && !not_due.needs_refresh);
-        let due = call(
-            &mut s,
-            json!({"command":"refresh","onlyIfDue":true,"now": FIRST_REFRESH_DUE}),
-        );
+        let due = refresh_if_due(&mut s, FIRST_REFRESH_DUE);
         let Some(Effect::Provider {
             id,
             operation: Operation::Validate,
@@ -864,9 +899,17 @@ fn version_one_records_upgrade_in_memory_and_keep_the_next_due_refresh() {
         };
         assert_eq!(credential, legacy_activation);
 
-        let validated = call(
+        let validated = complete_provider(
             &mut s,
-            json!({"command":"provider","id":id,"result":{"kind":"validated","validation":{"isValid":true}},"now": FIRST_REFRESH_DUE}),
+            id,
+            ProviderReply::Validated {
+                validation: Validation {
+                    is_valid: true,
+                    plan_identifier: None,
+                    expires_at: None,
+                },
+            },
+            FIRST_REFRESH_DUE,
         );
         let (_, record) = persist_effect(&validated);
         assert_eq!(record.version, 2);
@@ -878,10 +921,7 @@ fn version_one_records_upgrade_in_memory_and_keep_the_next_due_refresh() {
         assert!(failed.state.has_pending_persistence && failed.effect.is_none());
         assert_eq!(failed.state.next_refresh_at, Some(FIRST_REFRESH_DUE));
 
-        let retry = call(
-            &mut s,
-            json!({"command":"retryPersistence","now": RETRY_AT}),
-        );
+        let retry = call(&mut s, Command::RetryPersistence { now: RETRY_AT });
         let (_, record) = persist_effect(&retry);
         assert_eq!(serde_json::to_vec(record).unwrap(), candidate_bytes);
         let saved = persist(&mut s, retry, RETRY_AT);
@@ -890,10 +930,7 @@ fn version_one_records_upgrade_in_memory_and_keep_the_next_due_refresh() {
 
         let mut restarted = Session::default();
         restarted.stage_stored_record(&candidate_bytes).unwrap();
-        let reopened = call(
-            &mut restarted,
-            json!({"command":"restore","policy":Policy::default(),"now": RETRY_AT}),
-        );
+        let reopened = restore_session(&mut restarted, Policy::default(), None, RETRY_AT);
         assert_eq!(reopened.state, saved.state);
         assert!(reopened.effect.is_none() && reopened.error.is_none());
     }
@@ -1068,34 +1105,47 @@ fn persist(s: &mut Session, r: Reply, now: f64) -> Reply {
     assert!(restore(Some(serde_json::to_value(record).unwrap())).is_ok());
     call(
         s,
-        json!({"command":"persisted","id":id,"success":true,"now":now}),
+        Command::Persisted {
+            id,
+            success: true,
+            now,
+        },
     )
 }
 fn activated() -> Session {
     let mut s = session();
-    let r = call(
-        &mut s,
-        json!({"command":"adoptExternallyVerifiedActivation","activation":activation(),"now":1000}),
-    );
+    let r = adopt_verified(&mut s, activation(), 1000.0);
     persist(&mut s, r, 1000.0);
     s
 }
 fn refresh_failure(s: &mut Session, code: ErrorCode, now: f64) -> Reply {
-    let r = call(s, json!({"command":"refresh","now":now}));
+    let r = refresh(s, now);
     let (id, _) = provider_effect(&r);
-    let r = call(
+    let r = complete_provider(
         s,
-        json!({"command":"provider","id":id,"result":{"kind":"failed","failure":{"code":code}},"now":now}),
+        id,
+        ProviderReply::Failed {
+            failure: Failure::new(code),
+        },
+        now,
     );
     persist(s, r, now)
 }
 
 fn validation(s: &mut Session, valid: bool, expires_at: Option<f64>, now: f64) -> Reply {
-    let request = call(s, json!({"command":"refresh","now":now}));
+    let request = refresh(s, now);
     let (id, _) = provider_effect(&request);
-    call(
+    complete_provider(
         s,
-        json!({"command":"provider","id":id,"result":{"kind":"validated","validation":{"isValid":valid,"expiresAt":expires_at}},"now":now}),
+        id,
+        ProviderReply::Validated {
+            validation: Validation {
+                is_valid: valid,
+                plan_identifier: None,
+                expires_at,
+            },
+        },
+        now,
     )
 }
 
@@ -1103,7 +1153,11 @@ fn fail_persistence(s: &mut Session, reply: Reply, now: f64) -> Reply {
     let (id, _) = persist_effect(&reply);
     call(
         s,
-        json!({"command":"persisted","id":id,"success":false,"now":now}),
+        Command::Persisted {
+            id,
+            success: false,
+            now,
+        },
     )
 }
 
@@ -1258,7 +1312,7 @@ fn rejected_validation_restricts_access_before_and_after_failed_persistence() {
     assert_eq!(failed.error.unwrap().code, ErrorCode::StorageFailure);
     assert!(!failed.state.plan.is_licensed);
     assert!(!s.snapshot(700000.0).plan.is_licensed);
-    let retry = call(&mut s, json!({"command":"retryPersistence","now":1101}));
+    let retry = call(&mut s, Command::RetryPersistence { now: 1101.0 });
     assert!(!retry.state.plan.is_licensed);
     let (retry_id, record) = persist_effect(&retry);
     assert_ne!(retry_id, rejected_id);
@@ -1271,10 +1325,7 @@ fn rejected_validation_restricts_access_before_and_after_failed_persistence() {
 
     let mut reopened = Session::default();
     reopened.stage_stored_record(&saved_bytes).unwrap();
-    let restored = call(
-        &mut reopened,
-        json!({"command":"restore","policy":Policy::default(),"now":1102}),
-    );
+    let restored = restore_session(&mut reopened, Policy::default(), None, 1102.0);
     assert_eq!(restored.state, saved.state);
     assert!(restored.effect.is_none());
 }
@@ -1303,17 +1354,18 @@ fn failed_persistence_cannot_remove_the_validation_failure_grace_deadline() {
             let mut s = session();
             let mut original = activation();
             original.expires_at = expires_at;
-            let adopted = call(
-                &mut s,
-                json!({"command":"adoptExternallyVerifiedActivation","activation":original,"now":1000}),
-            );
+            let adopted = adopt_verified(&mut s, original, 1000.0);
             persist(&mut s, adopted, 1000.0);
-            let request = call(&mut s, json!({"command":"refresh","now":1100}));
+            let request = refresh(&mut s, 1100.0);
             let (id, operation) = provider_effect(&request);
             assert_eq!(operation, Operation::Validate);
-            let pending = call(
+            let pending = complete_provider(
                 &mut s,
-                json!({"command":"provider","id":id,"result":{"kind":"failed","failure":{"code":"transportFailure"}},"now":1100}),
+                id,
+                ProviderReply::Failed {
+                    failure: Failure::new(ErrorCode::TransportFailure),
+                },
+                1100.0,
             );
             let (_, record) = persist_effect(&pending);
             assert_eq!(record.grace_period_expires_at, Some(deadline));
@@ -1342,12 +1394,12 @@ fn failed_persistence_cannot_remove_the_validation_failure_grace_deadline() {
                 before_retry.next_transition_at,
                 still_licensed.then_some(deadline)
             );
-            let first_retry = call(&mut s, json!({"command":"retryPersistence","now":now}));
+            let first_retry = call(&mut s, Command::RetryPersistence { now });
             let failed_again = fail_persistence(&mut s, first_retry, now);
             assert_eq!(failed_again.error.unwrap().code, ErrorCode::StorageFailure);
             assert_eq!(failed_again.state, before_retry);
 
-            let second_retry = call(&mut s, json!({"command":"retryPersistence","now":now}));
+            let second_retry = call(&mut s, Command::RetryPersistence { now });
             let (_, record) = persist_effect(&second_retry);
             let saved_record = serde_json::to_value(record).unwrap();
             assert_eq!(saved_record, original_record);
@@ -1358,10 +1410,8 @@ fn failed_persistence_cannot_remove_the_validation_failure_grace_deadline() {
             assert!(!saved.state.has_pending_persistence && saved.effect.is_none());
 
             let mut restarted = Session::default();
-            let reopened = call(
-                &mut restarted,
-                json!({"command":"restore","policy":Policy::default(),"record":saved_record,"now":now}),
-            );
+            let reopened =
+                restore_session(&mut restarted, Policy::default(), Some(saved_record), now);
             assert_eq!(reopened.state, saved.state);
             assert!(reopened.effect.is_none());
             assert_eq!(restarted.snapshot(deadline).status, after_status);
@@ -1374,17 +1424,14 @@ fn pending_renewal_cannot_extend_the_committed_access_deadline() {
     let mut s = session();
     let mut original = activation();
     original.expires_at = Some(2000.0);
-    let initial = call(
-        &mut s,
-        json!({"command":"adoptExternallyVerifiedActivation","activation":original,"now":1000}),
-    );
+    let initial = adopt_verified(&mut s, original, 1000.0);
     persist(&mut s, initial, 1000.0);
     let pending = validation(&mut s, true, Some(3000.0), 1100.0);
     assert_eq!(pending.state.plan.expires_at, Some(2000.0));
     let failed = fail_persistence(&mut s, pending, 1100.0);
     assert_eq!(failed.state.plan.expires_at, Some(2000.0));
     assert!(!s.snapshot(2000.0).plan.is_licensed);
-    let retry = call(&mut s, json!({"command":"retryPersistence","now":2500}));
+    let retry = call(&mut s, Command::RetryPersistence { now: 2500.0 });
     assert!(!retry.state.plan.is_licensed);
     let saved = persist(&mut s, retry, 2500.0);
     assert!(saved.state.plan.is_licensed);
@@ -1422,8 +1469,8 @@ fn public_snapshots_fail_closed_for_invalid_clock_values() {
 #[test]
 fn ui_snapshot_never_contains_credentials() {
     let mut s = activated();
-    let r = call(&mut s, json!({"command":"snapshot","now":1001}));
-    let data = serde_json::to_string(&r).unwrap();
+    let r = call(&mut s, Command::Snapshot { now: 1001.0 });
+    let data = serde_json::to_string(&r.state).unwrap();
     assert!(!data.contains("PRIVATE-KEY"));
     assert!(!data.contains("instance"));
     assert!(r.state.plan.is_licensed);
@@ -1431,10 +1478,7 @@ fn ui_snapshot_never_contains_credentials() {
 #[test]
 fn failed_activation_write_retries_only_with_a_fresh_receipt() {
     let mut s = session();
-    let first = call(
-        &mut s,
-        json!({"command":"adoptExternallyVerifiedActivation","activation":activation(),"now":1000}),
-    );
+    let first = adopt_verified(&mut s, activation(), 1000.0);
     let (first_id, record) = persist_effect(&first);
     let saved_candidate = record.clone();
     let error = s
@@ -1464,7 +1508,7 @@ fn failed_activation_write_retries_only_with_a_fresh_receipt() {
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::PersistencePending);
 
-    let retry = call(&mut s, json!({"command":"retryPersistence","now":1001}));
+    let retry = call(&mut s, Command::RetryPersistence { now: 1001.0 });
     let (retry_id, record) = persist_effect(&retry);
     assert_ne!(first_id, retry_id);
     assert_eq!(record, &saved_candidate);
@@ -1476,7 +1520,7 @@ fn failed_activation_write_retries_only_with_a_fresh_receipt() {
 #[test]
 fn retry_receipts_are_unique_and_release_only_the_matching_saved_candidate() {
     let mut s = activated();
-    let marker = call(&mut s, json!({"command":"deactivate","now":1100}));
+    let marker = call(&mut s, Command::Deactivate { now: 1100.0 });
     let (first, record) = persist_effect(&marker);
     assert!(record.pending_deactivation && record.activation.is_some());
     let marker_bytes = serde_json::to_vec(record).unwrap();
@@ -1484,7 +1528,7 @@ fn retry_receipts_are_unique_and_release_only_the_matching_saved_candidate() {
     assert_eq!(failed.error, Some(Failure::new(ErrorCode::StorageFailure)));
     assert!(failed.effect.is_none() && failed.state.has_pending_persistence);
     assert!(!failed.state.plan.is_licensed);
-    let retry = call(&mut s, json!({"command":"retryPersistence","now":1101}));
+    let retry = call(&mut s, Command::RetryPersistence { now: 1101.0 });
     let (second, record) = persist_effect(&retry);
     assert_ne!(first, second);
     assert_eq!(serde_json::to_vec(record).unwrap(), marker_bytes);
@@ -1517,10 +1561,7 @@ fn retry_receipts_are_unique_and_release_only_the_matching_saved_candidate() {
         panic!("Expected one release after the saved marker");
     };
     assert_eq!(saved.activation_identifier.as_deref(), Some("instance"));
-    let r = call(
-        &mut s,
-        json!({"command":"provider","id":release,"result":{"kind":"deactivated"},"now":1102}),
-    );
+    let r = complete_provider(&mut s, release, ProviderReply::Deactivated, 1102.0);
     let (final_write, record) = persist_effect(&r);
     assert_ne!(first, final_write);
     assert_ne!(release, final_write);
@@ -1541,7 +1582,7 @@ fn retry_receipts_are_unique_and_release_only_the_matching_saved_candidate() {
     assert!(failed.state.has_pending_deactivation && !failed.state.is_deactivating);
     assert!(!failed.state.plan.is_licensed);
 
-    let retry = call(&mut s, json!({"command":"retryPersistence","now":1103}));
+    let retry = call(&mut s, Command::RetryPersistence { now: 1103.0 });
     let (final_retry, record) = persist_effect(&retry);
     assert_ne!(final_retry, final_write);
     assert_eq!(serde_json::to_vec(record).unwrap(), final_bytes);
@@ -1550,15 +1591,12 @@ fn retry_receipts_are_unique_and_release_only_the_matching_saved_candidate() {
     assert!(!saved.state.has_pending_persistence);
     assert!(!saved.state.has_pending_deactivation);
     assert!(saved.effect.is_none() && saved.error.is_none());
-    let idle = call(&mut s, json!({"command":"retryPersistence","now":1104}));
+    let idle = call(&mut s, Command::RetryPersistence { now: 1104.0 });
     assert!(idle.effect.is_none());
 
     let mut restarted = Session::default();
     restarted.stage_stored_record(&final_bytes).unwrap();
-    let restored = call(
-        &mut restarted,
-        json!({"command":"restore","policy":Policy::default(),"now":1104}),
-    );
+    let restored = restore_session(&mut restarted, Policy::default(), None, 1104.0);
     assert_eq!(restored.state, saved.state);
     assert!(restored.effect.is_none() && restored.error.is_none());
     assert!(!restored.needs_refresh);
@@ -1566,15 +1604,28 @@ fn retry_receipts_are_unique_and_release_only_the_matching_saved_candidate() {
 #[test]
 fn concurrent_operation_and_late_completion_cannot_replace_state() {
     let mut s = activated();
-    let r = call(&mut s, json!({"command":"refresh","now":1000}));
+    let r = refresh(&mut s, 1000.0);
     let (id, _) = provider_effect(&r);
-    let r = call(&mut s, json!({"command":"refresh","now":1000}));
+    let r = refresh(&mut s, 1000.0);
     assert_eq!(
         r.outcome,
         Some(LicenseRefreshOutcome::SkippedRefreshInProgress)
     );
-    call(&mut s, json!({"command":"cancel","id":id,"now":1000}));
-    assert!(s.dispatch(serde_json::from_value(json!({"command":"provider","id":id,"result":{"kind":"validated","validation":{"isValid":false}},"now":1000})).unwrap()).is_err());
+    call(&mut s, Command::Cancel { id, now: 1000.0 });
+    assert!(
+        s.dispatch(Command::Provider {
+            id,
+            result: ProviderReply::Validated {
+                validation: Validation {
+                    is_valid: false,
+                    plan_identifier: None,
+                    expires_at: None
+                }
+            },
+            now: 1000.0
+        })
+        .is_err()
+    );
     assert!(s.snapshot(1000.0).plan.is_licensed);
 }
 #[test]
@@ -1614,24 +1665,25 @@ fn rejection_cannot_be_resurrected_by_subsequent_network_failure() {
 #[test]
 fn deactivation_is_durable_before_network_and_resumes_after_failure() {
     let mut s = activated();
-    let r = call(&mut s, json!({"command":"deactivate","now":1100}));
+    let r = call(&mut s, Command::Deactivate { now: 1100.0 });
     assert!(!r.state.plan.is_licensed);
     let r = persist(&mut s, r, 1100.0);
     let (id, operation) = provider_effect(&r);
     assert_eq!(operation, Operation::Deactivate);
-    let r = call(
+    let r = complete_provider(
         &mut s,
-        json!({"command":"provider","id":id,"result":{"kind":"failed","failure":{"code":"transportFailure"}},"now":1100}),
+        id,
+        ProviderReply::Failed {
+            failure: Failure::new(ErrorCode::TransportFailure),
+        },
+        1100.0,
     );
     assert!(r.state.has_pending_deactivation);
     let r = persist(&mut s, r, 1100.0);
     assert_eq!(r.error.unwrap().code, ErrorCode::MutationOutcomeUnknown);
-    let r = call(&mut s, json!({"command":"refresh","now":1200}));
+    let r = refresh(&mut s, 1200.0);
     let (id, _) = provider_effect(&r);
-    let r = call(
-        &mut s,
-        json!({"command":"provider","id":id,"result":{"kind":"deactivated"},"now":1200}),
-    );
+    let r = complete_provider(&mut s, id, ProviderReply::Deactivated, 1200.0);
     let r = persist(&mut s, r, 1200.0);
     assert_eq!(r.outcome, Some(LicenseRefreshOutcome::Deactivated));
     assert!(!r.state.has_activation);
@@ -1642,7 +1694,7 @@ fn interrupted_deactivation_resumes_immediately_after_restore() {
     let normal_validation = original.snapshot(1100.0).next_refresh_at.unwrap();
     assert!(normal_validation > 1100.0);
 
-    let prepared = call(&mut original, json!({"command":"deactivate","now":1100}));
+    let prepared = call(&mut original, Command::Deactivate { now: 1100.0 });
     let (_, record) = persist_effect(&prepared);
     assert!(record.pending_deactivation);
     assert_eq!(record.next_refresh_at, None);
@@ -1652,10 +1704,7 @@ fn interrupted_deactivation_resumes_immediately_after_restore() {
 
     for stored in [current, legacy] {
         let mut restarted = Session::default();
-        let restored = call(
-            &mut restarted,
-            json!({"command":"restore","record":stored,"policy":Policy::default(),"now":1101}),
-        );
+        let restored = restore_session(&mut restarted, Policy::default(), Some(stored), 1101.0);
         assert!(restored.effect.is_none());
         assert!(restored.state.has_pending_deactivation && !restored.state.plan.is_licensed);
         assert_eq!(restored.state.next_refresh_at, None);
@@ -1663,10 +1712,7 @@ fn interrupted_deactivation_resumes_immediately_after_restore() {
             restored.needs_refresh,
             "A release without a reply must be due at restart"
         );
-        let resumed = call(
-            &mut restarted,
-            json!({"command":"refresh","onlyIfDue":true,"now":1101}),
-        );
+        let resumed = refresh_if_due(&mut restarted, 1101.0);
         assert!(matches!(
             resumed.effect,
             Some(Effect::Provider {
@@ -1699,13 +1745,17 @@ fn release_cooldown_survives_restore_and_releases_the_same_instance_when_due() {
         ),
     ] {
         let mut original = activated();
-        let prepared = call(&mut original, json!({"command":"deactivate","now":1100}));
+        let prepared = call(&mut original, Command::Deactivate { now: 1100.0 });
         let started = persist(&mut original, prepared, 1100.0);
         let (id, operation) = provider_effect(&started);
         assert_eq!(operation, Operation::Deactivate);
-        let failed = call(
+        let failed = complete_provider(
             &mut original,
-            json!({"command":"provider","id":id,"result":{"kind":"failed","failure":failure},"now":1100}),
+            id,
+            ProviderReply::Failed {
+                failure: failure.clone(),
+            },
+            1100.0,
         );
         let (_, record) = persist_effect(&failed);
         let stored = serde_json::to_vec(record).unwrap();
@@ -1729,17 +1779,11 @@ fn release_cooldown_survives_restore_and_releases_the_same_instance_when_due() {
             is_enabled: false,
             ..Policy::default()
         };
-        let restored = call(
-            &mut restarted,
-            json!({"command":"restore","policy":policy,"now":1100}),
-        );
+        let restored = restore_session(&mut restarted, policy.clone(), None, 1100.0);
         assert!(restored.effect.is_none() && restored.error.is_none() && !restored.needs_refresh);
         assert_eq!(restored.state, saved.state);
         let id = resumed_provider_is_due(&mut restarted, deadline, Operation::Deactivate);
-        let finished = call(
-            &mut restarted,
-            json!({"command":"provider","id":id,"result":{"kind":"deactivated"},"now":deadline}),
-        );
+        let finished = complete_provider(&mut restarted, id, ProviderReply::Deactivated, deadline);
         let committed = persist(&mut restarted, finished, deadline);
         assert_eq!(committed.outcome, Some(LicenseRefreshOutcome::Deactivated));
         assert!(!committed.state.has_activation && !committed.state.has_pending_deactivation);
@@ -1752,17 +1796,22 @@ fn expired_credential_can_be_validated_after_subscription_renewal() {
     let mut s = session();
     let mut a = activation();
     a.expires_at = Some(1100.0);
-    let r = call(
-        &mut s,
-        json!({"command":"adoptExternallyVerifiedActivation","activation":a,"now":1000}),
-    );
+    let r = adopt_verified(&mut s, a, 1000.0);
     persist(&mut s, r, 1000.0);
     assert_eq!(s.snapshot(1200.0).status, Status::Expired);
-    let r = call(&mut s, json!({"command":"refresh","now":1200}));
+    let r = refresh(&mut s, 1200.0);
     let (id, _) = provider_effect(&r);
-    let r = call(
+    let r = complete_provider(
         &mut s,
-        json!({"command":"provider","id":id,"result":{"kind":"validated","validation":{"isValid":true,"expiresAt":2000}},"now":1200}),
+        id,
+        ProviderReply::Validated {
+            validation: Validation {
+                is_valid: true,
+                plan_identifier: None,
+                expires_at: Some(2000.0),
+            },
+        },
+        1200.0,
     );
     assert!(persist(&mut s, r, 1200.0).state.plan.is_licensed);
 }
@@ -1797,10 +1846,7 @@ fn snapshot_equality_preserves_the_exact_spelling_of_source_and_plan_identifiers
 #[test]
 fn repeated_key_validates_existing_instance_and_replacement_requires_deactivation() {
     let mut s = activated();
-    let r = call(
-        &mut s,
-        json!({"command":"activate","licenseKey":"PRIVATE-KEY","now":1000}),
-    );
+    let r = activate(&mut s, Some("PRIVATE-KEY"), 1000.0);
     assert!(matches!(
         r.effect,
         Some(Effect::Provider {
@@ -1809,14 +1855,12 @@ fn repeated_key_validates_existing_instance_and_replacement_requires_deactivatio
         })
     ));
     let (id, _) = provider_effect(&r);
-    call(&mut s, json!({"command":"cancel","id":id,"now":1000}));
+    call(&mut s, Command::Cancel { id, now: 1000.0 });
     let error = s
-        .dispatch(
-            serde_json::from_value(
-                json!({"command":"activate","licenseKey":"another-key","now":1000}),
-            )
-            .unwrap(),
-        )
+        .dispatch(Command::Activate {
+            license_key: Some("another-key".to_owned()),
+            now: 1000.0,
+        })
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::ActivationAlreadyPresent);
 }
@@ -1864,13 +1908,10 @@ fn local_deadlines_are_reported_and_expire_without_provider_or_storage_effects()
     let mut s = session();
     let mut a = activation();
     a.expires_at = Some(2000.0);
-    let r = call(
-        &mut s,
-        json!({"command":"adoptExternallyVerifiedActivation","activation":a,"now":1000}),
-    );
+    let r = adopt_verified(&mut s, a, 1000.0);
     let r = persist(&mut s, r, 1000.0);
     assert_eq!(r.state.next_transition_at, Some(2000.0));
-    let r = call(&mut s, json!({"command":"snapshot","now":2000}));
+    let r = call(&mut s, Command::Snapshot { now: 2000.0 });
     assert_eq!(r.state.status, Status::Expired);
     assert!(r.state.has_activation);
     assert_eq!(r.state.next_transition_at, None);
@@ -1880,7 +1921,7 @@ fn local_deadlines_are_reported_and_expire_without_provider_or_storage_effects()
     let r = refresh_failure(&mut s, ErrorCode::TransportFailure, 1001.0);
     let deadline = r.state.grace_period_expires_at.unwrap();
     assert_eq!(r.state.next_transition_at, Some(deadline));
-    let r = call(&mut s, json!({"command":"snapshot","now":deadline}));
+    let r = call(&mut s, Command::Snapshot { now: deadline });
     assert!(!r.state.plan.is_licensed);
     assert_eq!(r.state.next_transition_at, None);
     assert!(r.effect.is_none());
@@ -1889,12 +1930,19 @@ fn local_deadlines_are_reported_and_expire_without_provider_or_storage_effects()
 #[test]
 fn malformed_validation_uses_bounded_failure_policy_and_clears_busy_state() {
     let mut s = activated();
-    let r = call(&mut s, json!({"command":"refresh","now":1001}));
+    let r = refresh(&mut s, 1001.0);
     let (id, _) = provider_effect(&r);
-    let r = call(
+    let r = complete_provider(
         &mut s,
-        json!({"command":"provider","id":id,
-        "result":{"kind":"validated","validation":{"isValid":true,"expiresAt":800}},"now":1001}),
+        id,
+        ProviderReply::Validated {
+            validation: Validation {
+                is_valid: true,
+                plan_identifier: None,
+                expires_at: Some(800.0),
+            },
+        },
+        1001.0,
     );
     let r = persist(&mut s, r, 1001.0);
     assert!(!r.state.is_refreshing);
@@ -1908,25 +1956,23 @@ fn malformed_validation_uses_bounded_failure_policy_and_clears_busy_state() {
 #[test]
 fn activation_expiring_in_flight_retains_its_instance_without_granting_access() {
     let mut s = session();
-    let r = call(
-        &mut s,
-        json!({"command":"activate","licenseKey":"PRIVATE-KEY","now":1000}),
-    );
+    let r = activate(&mut s, Some("PRIVATE-KEY"), 1000.0);
     let r = persist(&mut s, r, 1000.0);
     let (id, _) = provider_effect(&r);
     let mut a = activation();
     a.expires_at = Some(1500.0);
-    let r = call(
+    let r = complete_provider(
         &mut s,
-        json!({"command":"provider","id":id,
-        "result":{"kind":"activated","activation":a},"now":1501}),
+        id,
+        ProviderReply::Activated { activation: a },
+        1501.0,
     );
     let r = persist(&mut s, r, 1501.0);
     assert_eq!(r.state.status, Status::Expired);
     assert!(r.state.has_activation);
     assert!(!r.state.plan.is_licensed);
     assert!(!r.state.is_activating);
-    let r = call(&mut s, json!({"command":"deactivate","now":1501}));
+    let r = call(&mut s, Command::Deactivate { now: 1501.0 });
     let r = persist(&mut s, r, 1501.0);
     assert!(matches!(
         r.effect,
@@ -1938,67 +1984,32 @@ fn activation_expiring_in_flight_retains_its_instance_without_granting_access() 
 }
 
 #[test]
-fn refresh_outcome_wire_vocabulary_is_closed() {
-    use LicenseRefreshOutcome::*;
-    for (outcome, wire) in [
-        (Validated, "validated"),
-        (GracePeriod, "gracePeriod"),
-        (Expired, "expired"),
-        (Invalid, "invalid"),
-        (Deactivated, "deactivated"),
-        (SkippedActivationInProgress, "skippedActivationInProgress"),
-        (SkippedRefreshInProgress, "skippedRefreshInProgress"),
-        (
-            SkippedDeactivationInProgress,
-            "skippedDeactivationInProgress",
-        ),
-        (SkippedNoActivation, "skippedNoActivation"),
-        (SkippedRefreshDisabled, "skippedRefreshDisabled"),
-        (SkippedNotDue, "skippedNotDue"),
-    ] {
-        assert_eq!(serde_json::to_value(outcome).unwrap(), json!(wire));
-        assert_eq!(
-            serde_json::from_value::<LicenseRefreshOutcome>(json!(wire)).unwrap(),
-            outcome
-        );
-    }
-    for value in [
-        json!("refreshed"),
-        json!("activated"),
-        json!("futureOutcome"),
-        json!(0),
-    ] {
-        assert!(serde_json::from_value::<LicenseRefreshOutcome>(value).is_err());
-    }
-}
-
-#[test]
 fn refresh_skips_describe_the_actual_admission_decision() {
     use LicenseRefreshOutcome::*;
     let mut s = session();
-    let reply = call(&mut s, json!({"command":"refresh","now":1000}));
+    let reply = refresh(&mut s, 1000.0);
     assert_eq!(reply.outcome, Some(SkippedNoActivation));
     assert!(reply.effect.is_none() && !reply.needs_refresh);
     assert_eq!(reply.state.next_refresh_at, None);
-    let prepared = call(&mut s, json!({"command":"activate","now":1000}));
+    let prepared = activate(&mut s, None, 1000.0);
     persist(&mut s, prepared, 1000.0);
     assert_eq!(
-        call(&mut s, json!({"command":"refresh","now":1000})).outcome,
+        refresh(&mut s, 1000.0).outcome,
         Some(SkippedActivationInProgress)
     );
 
     let mut s = activated();
-    call(&mut s, json!({"command":"refresh","now":1000}));
+    refresh(&mut s, 1000.0);
     assert_eq!(
-        call(&mut s, json!({"command":"refresh","now":1000})).outcome,
+        refresh(&mut s, 1000.0).outcome,
         Some(SkippedRefreshInProgress)
     );
 
     let mut s = activated();
-    let release = call(&mut s, json!({"command":"deactivate","now":1000}));
+    let release = call(&mut s, Command::Deactivate { now: 1000.0 });
     persist(&mut s, release, 1000.0);
     assert_eq!(
-        call(&mut s, json!({"command":"refresh","now":1000})).outcome,
+        refresh(&mut s, 1000.0).outcome,
         Some(SkippedDeactivationInProgress)
     );
 
@@ -2012,11 +2023,13 @@ fn refresh_skips_describe_the_actual_admission_decision() {
         is_enabled: false,
         ..Policy::default()
     };
-    call(
+    restore_session(
         &mut s,
-        json!({"command":"restore","policy":policy,"record":record,"now":1000}),
+        policy,
+        Some(serde_json::to_value(&record).unwrap()),
+        1000.0,
     );
-    let reply = call(&mut s, json!({"command":"refresh","now":1000}));
+    let reply = refresh(&mut s, 1000.0);
     assert_eq!(reply.outcome, Some(SkippedRefreshDisabled));
     assert!(reply.effect.is_none() && !reply.needs_refresh);
     assert_eq!(reply.state.next_refresh_at, None);
@@ -2061,11 +2074,15 @@ fn final_refresh_outcome_matches_the_clock_aware_snapshot_after_persistence() {
     for retry_save in [false, true] {
         let mut s = activated();
         s.snapshot(2000.0);
-        let request = call(&mut s, json!({"command":"refresh","now":1500}));
+        let request = refresh(&mut s, 1500.0);
         let (id, _) = provider_effect(&request);
-        let pending = call(
+        let pending = complete_provider(
             &mut s,
-            json!({"command":"provider","id":id,"result":{"kind":"failed","failure":{"code":"transportFailure"}},"now":1500}),
+            id,
+            ProviderReply::Failed {
+                failure: Failure::new(ErrorCode::TransportFailure),
+            },
+            1500.0,
         );
         assert!(pending.outcome.is_none());
         assert_eq!(pending.state.status, Status::Invalid);
@@ -2074,7 +2091,7 @@ fn final_refresh_outcome_matches_the_clock_aware_snapshot_after_persistence() {
             assert_eq!(failed.error.unwrap().code, ErrorCode::StorageFailure);
             assert!(failed.outcome.is_none());
             (
-                call(&mut s, json!({"command":"retryPersistence","now":1501})),
+                call(&mut s, Command::RetryPersistence { now: 1501.0 }),
                 1501.0,
             )
         } else {

@@ -46,9 +46,10 @@ Process each returned effect before continuing the operation.
    require a successful acknowledgement.
 
 `access_reply` maps a host-owned, read-only access check to provider-neutral
-activation and validation replies. It preserves the host's source and plan
-identity and uses no license key or remote instance. Use a separate provider
-adapter when the integration manages remote credentials or seats.
+activation and validation replies. `None` requests a host access check. It
+preserves the host's source and plan identity and uses no license key or remote
+instance. Use a separate provider adapter when the integration manages remote
+credentials or seats.
 
 A host that awaits provider work can retain the result with
 `Session::stage_provider_completion` and apply it with

@@ -4,11 +4,9 @@ mod model;
 mod persistence;
 mod session;
 
-pub use access::{AccessDecision, AccessInput, access_reply};
+pub use access::{AccessInput, access_reply};
 pub use model::*;
-pub use persistence::{
-    PendingActivation, Record, decode_record_json, decode_stored_record, restore,
-};
+pub use persistence::{PendingActivation, Record, decode_stored_record, restore};
 pub use session::{
     Command, Effect, EffectCompletion, LicenseRefreshOutcome, ProviderReply, Reply, Session,
 };

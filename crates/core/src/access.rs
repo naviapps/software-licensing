@@ -2,11 +2,7 @@ use crate::{
     model::{checked_identifier, checked_plan_identifier, normalize_identifier},
     *,
 };
-use serde::{Deserialize, Serialize};
-
 /// Host-owned native access callbacks share their value mapping here.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessInput {
     pub source: String,
     pub plan_identifier: String,
@@ -16,13 +12,8 @@ pub struct AccessInput {
     pub has_access: Option<bool>,
     pub now: f64,
 }
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccessDecision {
-    pub needs_access_check: bool,
-    pub reply: Option<ProviderReply>,
-}
-pub fn access_reply(mut input: AccessInput) -> Result<AccessDecision, Failure> {
+/// Return `None` when the host needs to check access before supplying a reply.
+pub fn access_reply(mut input: AccessInput) -> Result<Option<ProviderReply>, Failure> {
     valid_time(input.now)?;
     normalize_identifier(&mut input.source, checked_identifier)?;
     normalize_identifier(&mut input.plan_identifier, checked_plan_identifier)?;
@@ -33,7 +24,7 @@ pub fn access_reply(mut input: AccessInput) -> Result<AccessDecision, Failure> {
             && a.activation_identifier.is_none()
             && a.expires_at.is_none()
     });
-    let reply = match input.operation {
+    Ok(match input.operation {
         Operation::Activate if input.license_key.is_some() => Some(ProviderReply::Failed {
             failure: read_only_failure(ErrorCode::InvalidLicenseKey),
         }),
@@ -76,10 +67,6 @@ pub fn access_reply(mut input: AccessInput) -> Result<AccessDecision, Failure> {
                 },
             }),
         },
-    };
-    Ok(AccessDecision {
-        needs_access_check: reply.is_none(),
-        reply,
     })
 }
 

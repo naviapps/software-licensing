@@ -108,7 +108,7 @@ fn native_provider_completion_survives_cancellation_without_repeating_a_mutation
             }),
             session.complete_effect(
                 id,
-                EffectCompletion::Provider(Some(ProviderReply::Deactivated)),
+                EffectCompletion::Provider(ProviderReply::Deactivated),
                 Some(NOW),
             ),
         ] {
@@ -300,7 +300,7 @@ proptest! {
     #[test]
     fn a_deferred_provider_result_applies_only_to_its_own_effect(
         clock_retries in prop::collection::vec(unavailable_clock(), 1..8),
-        malformed: bool,
+        lost_provider_reply: bool,
         cancelled: bool,
     ) {
         let mut session = session();
@@ -312,9 +312,11 @@ proptest! {
         let Some(Effect::Provider { id, operation: Operation::Activate, .. }) = provider.effect else {
             panic!("An activation starts only after its intent is durable");
         };
-        let completion = || EffectCompletion::Provider(
-            (!malformed).then(|| ProviderReply::Activated { activation: activation() }),
-        );
+        let completion = || EffectCompletion::Provider(if lost_provider_reply {
+            ProviderReply::Failed { failure: Failure::new(ErrorCode::TransportFailure) }
+        } else {
+            ProviderReply::Activated { activation: activation() }
+        });
         let stale = session.complete_effect(prepare_id, completion(), None).unwrap_err();
         prop_assert_eq!(stale.code, ErrorCode::OperationInProgress);
         prop_assert!(!session.has_deferred_completion());
@@ -333,22 +335,19 @@ proptest! {
 
         let recovered = session.resume_completion(Some(NOW), cancelled).unwrap();
         prop_assert!(!session.has_deferred_completion());
-        if malformed {
-            prop_assert_eq!(recovered.error.unwrap().code, ErrorCode::InvalidData);
-            prop_assert!(recovered.effect.is_none());
-            let snapshot = recovered.state;
-            prop_assert!(snapshot.has_pending_activation);
-            prop_assert!(!snapshot.is_activating && !snapshot.has_pending_persistence);
-            prop_assert!(!snapshot.plan.is_licensed);
-        } else {
-            let (save_id, _) = pending_write(recovered);
-            let stale = session.complete_effect(id, completion(), Some(NOW)).unwrap_err();
-            prop_assert_eq!(stale.code, ErrorCode::OperationInProgress);
-            let durable = session.complete_effect(
-                save_id, EffectCompletion::Persisted(true), Some(NOW),
-            ).unwrap();
-            prop_assert!(durable.state.plan.is_licensed);
-            prop_assert!(!durable.state.has_pending_activation && durable.effect.is_none());
-        }
+        let (save_id, record) = pending_write(recovered);
+        prop_assert_eq!(record.pending_activation.is_some(), lost_provider_reply);
+        let stale = session.complete_effect(id, completion(), Some(NOW)).unwrap_err();
+        prop_assert_eq!(stale.code, ErrorCode::OperationInProgress);
+        let durable = session.complete_effect(
+            save_id, EffectCompletion::Persisted(true), Some(NOW),
+        ).unwrap();
+        prop_assert_eq!(durable.state.plan.is_licensed, !lost_provider_reply);
+        prop_assert_eq!(durable.state.has_pending_activation, lost_provider_reply);
+        prop_assert_eq!(
+            durable.error.map(|failure| failure.code),
+            lost_provider_reply.then_some(ErrorCode::MutationOutcomeUnknown),
+        );
+        prop_assert!(durable.effect.is_none());
     }
 }

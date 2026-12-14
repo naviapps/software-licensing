@@ -160,15 +160,6 @@ impl Record {
     }
 }
 
-/// Decode a persisted JSON document without confusing a present null with absence.
-pub fn decode_record_json(bytes: &[u8]) -> Result<Value, Failure> {
-    let value: Value = decode(bytes)?;
-    if value.is_null() {
-        return Err(Failure::new(ErrorCode::InvalidData));
-    }
-    Ok(value)
-}
-
 /// Decode bytes returned by a host's storage. Only an absent host value is an
 /// empty store. Arrays retain their unsupported-schema error during restore.
 pub fn decode_stored_record(bytes: &[u8]) -> Result<Value, Failure> {
