@@ -30,7 +30,8 @@ minimum_windows_build = 26100
 
 [distribution.macos]
 commands = [
-  ["sdk-tooling", "distribution", "prepare-rust"],
+  ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
+  ["cargo", "fetch", "--locked"],
   ["sdk-tooling", "xcframework", "--ensure"],
   ["sdk-tooling", "check-binding", "c"],
   ["sdk-tooling", "rust-c-consumers"],
@@ -38,6 +39,6 @@ commands = [
 
 [distribution.windows]
 commands = [
-  ["sdk-tooling", "distribution", "prepare-rust"],
+  ["rustup", "install", "--no-self-update"],
   ["sdk-tooling", "windows", "accept"],
 ]
