@@ -421,13 +421,6 @@ For C on Windows, use the matching x64 DLL and import library built by
 `software_licensing.h`, link the `.dll.lib` and place the DLL beside the x64
 application executable. Retain the runtime notices with the DLL.
 
-## Historical SwiftPM and .NET installation
-
-Existing consumers can refer to the
-[direct Git SwiftPM instructions](https://github.com/naviapps/software-licensing/blob/97be8d472eff21301d0c61af8b76760ec1e50839/README.md#swiftpm-installation)
-and the [.NET guide](https://github.com/naviapps/software-licensing/blob/97be8d472eff21301d0c61af8b76760ec1e50839/bindings/dotnet/README.md)
-at the last revision with the bundled framework and .NET binding.
-
 ## Build and acceptance
 
 For Rust changes, use the pinned Rust toolchain and run `cargo fetch --locked`
