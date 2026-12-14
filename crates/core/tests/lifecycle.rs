@@ -118,7 +118,13 @@ fn activation_intent_is_durable_before_provider_and_unknown_results_never_replay
 
 #[test]
 fn failed_activation_result_write_preserves_mutation_evidence_until_retry_and_restore() {
-    for outcome in [MutationOutcome::NotApplied, MutationOutcome::Unknown] {
+    for (code, mutation_outcome) in [
+        (ErrorCode::ServerFailure, Some(MutationOutcome::NotApplied)),
+        (ErrorCode::ServerFailure, Some(MutationOutcome::Unknown)),
+        (ErrorCode::Cancelled, None),
+        (ErrorCode::Cancelled, Some(MutationOutcome::Unknown)),
+        (ErrorCode::Cancelled, Some(MutationOutcome::NotApplied)),
+    ] {
         let mut session = session();
         let verified_activation = activation();
         let key = verified_activation.license_key.clone().unwrap();
@@ -131,10 +137,10 @@ fn failed_activation_result_write_preserves_mutation_evidence_until_retry_and_re
         let (id, operation) = provider_effect(&started);
         assert_eq!(operation, Operation::Activate);
         let original = Failure {
-            status_code: Some(503),
-            retry_after_seconds: Some(120),
-            mutation_outcome: Some(outcome),
-            ..Failure::new(ErrorCode::ServerFailure)
+            status_code: (code == ErrorCode::ServerFailure).then_some(503),
+            retry_after_seconds: mutation_outcome.map(|_| 120),
+            mutation_outcome,
+            ..Failure::new(code)
         };
         let completion = session
             .dispatch(Command::Provider {
@@ -160,13 +166,15 @@ fn failed_activation_result_write_preserves_mutation_evidence_until_retry_and_re
         assert_ne!(retry_id, failed_id);
         assert_eq!(serde_json::to_vec(record).unwrap(), candidate);
         let saved = persist(&mut session, retry, now + 1.0);
-        let unknown = outcome == MutationOutcome::Unknown;
-        let reported = match outcome {
-            MutationOutcome::NotApplied => original.clone(),
-            MutationOutcome::Unknown => Failure {
+        let unknown = mutation_outcome != Some(MutationOutcome::NotApplied);
+        let reported = if unknown {
+            Failure {
                 code: ErrorCode::MutationOutcomeUnknown,
+                mutation_outcome: Some(MutationOutcome::Unknown),
                 ..original.clone()
-            },
+            }
+        } else {
+            original.clone()
         };
         assert_eq!(saved.error, Some(reported));
         assert_eq!(saved.state.last_operation_failure.as_ref(), Some(&original));
@@ -207,32 +215,6 @@ fn failed_activation_result_write_preserves_mutation_evidence_until_retry_and_re
             assert!(matches!(next.effect, Some(Effect::Persist { .. })));
         }
     }
-}
-
-#[test]
-fn cancellation_before_provider_entry_clears_only_the_unapplied_attempt() {
-    let mut s = session();
-    let prepared = call(
-        &mut s,
-        json!({"command":"activate","licenseKey":"PRIVATE-KEY","now":1000}),
-    );
-    let start = persist(&mut s, prepared, 1000.0);
-    let (id, _) = provider_effect(&start);
-    let cancelled = call(
-        &mut s,
-        json!({"command":"provider","id":id,"result":{"kind":"failed","failure":{"code":"cancelled","mutationOutcome":"notApplied"}},"now":1000}),
-    );
-    let saved = persist(&mut s, cancelled, 1000.0);
-    assert_eq!(saved.error.unwrap().code, ErrorCode::Cancelled);
-    assert!(!saved.state.has_pending_activation);
-    assert!(
-        call(
-            &mut s,
-            json!({"command":"activate","licenseKey":"PRIVATE-KEY","now":1000})
-        )
-        .effect
-        .is_some()
-    );
 }
 
 #[test]
@@ -1270,13 +1252,31 @@ fn rejected_validation_restricts_access_before_and_after_failed_persistence() {
     assert!(!rejected.state.plan.is_licensed);
     assert_eq!(rejected.state.status, Status::Invalid);
     assert!(rejected.state.has_activation);
+    let (rejected_id, record) = persist_effect(&rejected);
+    let rejected_bytes = serde_json::to_vec(record).unwrap();
     let failed = fail_persistence(&mut s, rejected, 1100.0);
     assert_eq!(failed.error.unwrap().code, ErrorCode::StorageFailure);
     assert!(!failed.state.plan.is_licensed);
     assert!(!s.snapshot(700000.0).plan.is_licensed);
     let retry = call(&mut s, json!({"command":"retryPersistence","now":1101}));
     assert!(!retry.state.plan.is_licensed);
-    assert!(!persist(&mut s, retry, 1101.0).state.plan.is_licensed);
+    let (retry_id, record) = persist_effect(&retry);
+    assert_ne!(retry_id, rejected_id);
+    let saved_bytes = serde_json::to_vec(record).unwrap();
+    assert_eq!(saved_bytes, rejected_bytes);
+    let saved = persist(&mut s, retry, 1101.0);
+    assert_eq!(saved.outcome, Some(LicenseRefreshOutcome::Invalid));
+    assert!(!saved.state.plan.is_licensed && !saved.state.has_pending_persistence);
+    assert!(saved.effect.is_none());
+
+    let mut reopened = Session::default();
+    reopened.stage_stored_record(&saved_bytes).unwrap();
+    let restored = call(
+        &mut reopened,
+        json!({"command":"restore","policy":Policy::default(),"now":1102}),
+    );
+    assert_eq!(restored.state, saved.state);
+    assert!(restored.effect.is_none());
 }
 
 #[test]

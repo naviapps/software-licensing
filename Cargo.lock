@@ -237,17 +237,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "software-licensing-ffi"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "software-licensing",
- "software-licensing-windows",
- "zeroize",
-]
-
-[[package]]
 name = "software-licensing-macos"
 version = "0.1.0"
 dependencies = [

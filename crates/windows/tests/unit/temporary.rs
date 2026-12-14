@@ -133,6 +133,37 @@ fn native_save_replaces_target_and_round_trips_dpapi() {
 
 #[cfg(windows)]
 #[test]
+fn native_storage_preserves_opaque_bytes_and_rejects_the_wrong_namespace() {
+    let directory = Directory::new();
+    let storage = WindowsLicenseStorage::new(&directory.0, "storage-fixture").unwrap();
+    let wrong_namespace = WindowsLicenseStorage::new(&directory.0, "other-fixture").unwrap();
+    let record = b"\x00\xffsynthetic-storage-payload\r\n";
+    let marker = b"synthetic-storage-payload";
+    let target = directory.0.join("license.dpapi");
+
+    assert_eq!(storage.load().unwrap(), None);
+    storage.save(record).unwrap();
+    let ciphertext = fs::read(&target).unwrap();
+    assert!(
+        !ciphertext
+            .windows(marker.len())
+            .any(|bytes| bytes == marker)
+    );
+
+    assert_eq!(
+        wrong_namespace.load().unwrap_err().code,
+        ErrorCode::StorageFailure
+    );
+    assert_eq!(fs::read(&target).unwrap(), ciphertext);
+    assert_eq!(storage.load().unwrap().as_deref(), Some(record.as_slice()));
+
+    storage.delete().unwrap();
+    storage.delete().unwrap();
+    assert_eq!(storage.load().unwrap(), None);
+}
+
+#[cfg(windows)]
+#[test]
 fn native_replacement_failure_preserves_ciphertext_and_cleans_owned_file() {
     use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};

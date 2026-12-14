@@ -1,6 +1,12 @@
 use software_licensing::{Activation, Command, Effect, ErrorCode, Policy, Session, Status};
+use software_licensing_macos::KeychainLicenseStorage;
+use software_licensing_windows::WindowsLicenseStorage;
 
 fn main() {
+    // Both native storage adapters validate arguments before accessing storage.
+    assert!(KeychainLicenseStorage::new("", "record").is_err());
+    assert!(WindowsLicenseStorage::new("relative", "fixture").is_err());
+
     let mut session = Session::default();
     let restored = session
         .dispatch(Command::Restore {

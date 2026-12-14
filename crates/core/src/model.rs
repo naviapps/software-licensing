@@ -9,7 +9,7 @@ const MAX_CREDENTIAL_BYTES: usize = 4096;
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
     InvalidData,
-    /// Unsupported persisted record schema; not a native ABI mismatch.
+    /// Unsupported persisted record schema.
     UnsupportedVersion,
     IncompatibleAbiVersion,
     InvalidLicenseKey,
