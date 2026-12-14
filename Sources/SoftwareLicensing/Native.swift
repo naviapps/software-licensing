@@ -193,11 +193,8 @@ final class LicenseSession<Reply>: @unchecked Sendable {
   }
 
   func dispatch(_ input: LicenseCommand) throws -> Reply {
-    try dispatch(input.encoded())
-  }
-
-  func dispatch(_ data: Data) throws -> Reply {
-    try data.withUnsafeBytes { bytes in
+    let data = try input.encoded()
+    return try data.withUnsafeBytes { bytes in
       try LicensingNative.consume(
         software_licensing_session_dispatch(
           handle, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count), projecting: project)

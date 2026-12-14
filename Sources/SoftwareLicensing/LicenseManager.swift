@@ -5,8 +5,8 @@ import Foundation
 /// release outcomes still become durable when cancellation arrives during their provider call.
 @MainActor
 public final class LicenseManager {
-  private var session: Session
-  private let makeSession: @MainActor () throws -> Session
+  private var session: LicenseSession<Response>
+  private let provider: any LicenseProvider
   private let storage: any LicenseStorage
   private let clock: @Sendable () -> Date
   private let policy: LicenseRefreshPolicy
@@ -15,33 +15,6 @@ public final class LicenseManager {
   private var lastPublishedState: LicenseState?
 
   public private(set) var initialRestoreError: LicenseError?
-
-  private enum Session {
-    case standard(LicenseSession<Response>, any LicenseProvider)
-    case nativeProvider(any LicenseSessionDriver)
-
-    @MainActor func dispatch(_ command: LicenseCommand) throws -> Response {
-      switch self {
-      case .standard(let session, _): return try session.dispatch(command)
-      case .nativeProvider(let driver):
-        return Response(try driver.dispatch(command.encoded()))
-      }
-    }
-
-    @MainActor func stageStoredRecord(_ record: Data) throws {
-      switch self {
-      case .standard(let session, _): try session.stageStoredRecord(record)
-      case .nativeProvider(let driver): try driver.stageStoredRecord(record)
-      }
-    }
-  }
-
-  private var hasCompletion: Bool {
-    switch session {
-    case .standard(let session, _): session.hasCompletion
-    case .nativeProvider(let driver): driver.hasCompletion
-    }
-  }
 
   private struct Reply: Decodable {
     let state: LicenseState
@@ -74,51 +47,20 @@ public final class LicenseManager {
         decoded = .failure(LicenseError(.unexpectedProviderResponse))
       }
     }
-
-    init(_ reply: LicenseSessionReply) {
-      self.init(reply.metadata, reply.persistenceRecord)
-    }
   }
 
   /// Throws for an incompatible native ABI before reading storage.
   /// Persisted-record failures remain available through `initialRestoreError`.
-  public convenience init(
+  public init(
     provider: any LicenseProvider, storage: any LicenseStorage,
     refreshPolicy: LicenseRefreshPolicy? = nil,
     restorePersistedActivation: Bool = true,
     clock: @escaping @Sendable () -> Date = { Date() }
   ) throws {
-    try self.init(
-      makeSession: { .standard(LicenseSession(project: Response.init), provider) },
-      storage: storage,
-      refreshPolicy: refreshPolicy, restorePersistedActivation: restorePersistedActivation,
-      clock: clock)
-  }
-
-  /// Drive a host-owned native session, leaving storage and observation to this manager.
-  /// The factory must return a fresh session on each call. Reload replaces the
-  /// current session only after the stored record is readable and accepted.
-  public convenience init(
-    sessionFactory: @escaping @MainActor () throws -> any LicenseSessionDriver,
-    storage: any LicenseStorage, refreshPolicy: LicenseRefreshPolicy? = nil,
-    restorePersistedActivation: Bool = true,
-    clock: @escaping @Sendable () -> Date = { Date() }
-  ) throws {
-    try self.init(
-      makeSession: { .nativeProvider(try sessionFactory()) }, storage: storage,
-      refreshPolicy: refreshPolicy, restorePersistedActivation: restorePersistedActivation,
-      clock: clock)
-  }
-
-  private init(
-    makeSession: @escaping @MainActor () throws -> Session, storage: any LicenseStorage,
-    refreshPolicy: LicenseRefreshPolicy?, restorePersistedActivation: Bool,
-    clock: @escaping @Sendable () -> Date
-  ) throws {
     try LicensingNative.checkABI()
-    let firstSession = try makeSession()
+    let firstSession = LicenseSession(project: Response.init)
     self.session = firstSession
-    self.makeSession = makeSession
+    self.provider = provider
     self.storage = storage
     self.policy = refreshPolicy ?? .default
     self.clock = clock
@@ -126,7 +68,7 @@ public final class LicenseManager {
       try restore(readStorage: restorePersistedActivation, initialSession: firstSession)
     } catch {
       initialRestoreError = (error as? LicenseError) ?? LicenseError(.storageFailure)
-      session = try makeSession()
+      session = LicenseSession(project: Response.init)
       _ = try read(session.dispatch(.init(command: .restore, now: 0, policy: .never)))
     }
   }
@@ -281,9 +223,9 @@ public final class LicenseManager {
   }
 
   private func restore(
-    readStorage: Bool, requireIdle: Bool = false, initialSession: Session? = nil
+    readStorage: Bool, requireIdle: Bool = false, initialSession: LicenseSession<Response>? = nil
   ) throws {
-    guard !restoring && (!requireIdle || !hasCompletion) else {
+    guard !restoring && (!requireIdle || !session.hasCompletion) else {
       throw LicenseError(.operationInProgress)
     }
     // Own the entire replacement, including reentrant clock and storage callbacks.
@@ -294,7 +236,7 @@ public final class LicenseManager {
       let current = try read(session.dispatch(.init(command: .checkReload, now: now))).state
       publish(current)
     }
-    let candidate = try initialSession ?? makeSession()
+    let candidate = initialSession ?? LicenseSession(project: Response.init)
     if readStorage {
       let record: Data?
       do { record = try storage.load() } catch { throw LicenseError(.storageFailure) }
@@ -312,7 +254,7 @@ public final class LicenseManager {
 
   private func recoverPersistence() async throws {
     try Task.checkCancellation()
-    if hasCompletion || state.hasPendingPersistence { try await retryPersistence() }
+    if session.hasCompletion || state.hasPendingPersistence { try await retryPersistence() }
     if initialRestoreError != nil { try reload() }
     try Task.checkCancellation()
   }
@@ -329,29 +271,17 @@ public final class LicenseManager {
         success = true
       } catch { success = false }
       let instant = completionTime
-      switch session {
-      case .standard(let session, _):
-        response = observe(
-          try session.completePersistence(effect.id, success: success, now: instant))
-      case .nativeProvider(let driver):
-        response = observe(
-          Response(try driver.completePersistence(effect.id, success: success, now: instant)))
-      }
+      response = observe(
+        try session.completePersistence(effect.id, success: success, now: instant))
       if !success { throw LicenseError(.storageFailure) }
     }
     return response
   }
 
   private func resumeCompletion() throws -> Response? {
-    guard hasCompletion else { return nil }
+    guard session.hasCompletion else { return nil }
     let instant = completionTime
-    let cancelled = Task.isCancelled
-    switch session {
-    case .standard(let session, _):
-      return observe(try session.resumeCompletion(now: instant, cancelled: cancelled))
-    case .nativeProvider(let driver):
-      return observe(Response(try driver.resumeCompletion(now: instant, cancelled: cancelled)))
-    }
+    return observe(try session.resumeCompletion(now: instant, cancelled: Task.isCancelled))
   }
 
   private func drive(_ original: Response) async throws -> Reply {
@@ -360,29 +290,18 @@ public final class LicenseManager {
       response = try persist(response)
       let reply = try read(response)
       guard let effect = reply.effect else { return reply }
-      guard effect.kind == .provider else {
+      guard effect.kind == .provider, let operation = effect.operation else {
         throw LicenseError(.unexpectedProviderResponse)
       }
-      switch session {
-      case .nativeProvider(let driver):
-        try await driver.executeProviderEffect(effect.id)
-        response = observe(
-          Response(
-            try driver.completeProviderEffect(
-              effect.id, now: completionTime, cancelled: Task.isCancelled)))
-      case .standard(let session, let provider):
-        guard let operation = effect.operation else {
-          throw LicenseError(.unexpectedProviderResponse)
-        }
-        let result = await callProvider(provider, operation: operation, effect: effect)
-        response = observe(
-          try session.completeProvider(effect.id, result: result, now: completionTime))
-      }
+      let currentSession = session
+      let result = await callProvider(operation: operation, effect: effect)
+      response = observe(
+        try currentSession.completeProvider(effect.id, result: result, now: completionTime))
     }
   }
 
   private func callProvider(
-    _ provider: any LicenseProvider, operation: Effect.Operation, effect: Effect
+    operation: Effect.Operation, effect: Effect
   ) async -> LicenseProviderResult {
     var providerEntered = false
     do {

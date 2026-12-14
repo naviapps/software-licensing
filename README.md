@@ -354,17 +354,6 @@ A separate provider package owns transport, scope validation, retry policy and i
 native binary. Provider adapters must retain an existing app's source strings and
 stored activation identity. No base native internals are exposed to provider modules.
 
-A Swift host that links its own Rust session and provider can use
-`LicenseManager(sessionFactory:storage:)`. The driver only exposes provider effect
-identifiers to Swift. `LicenseManager` stages saved bytes, acknowledges writes,
-and publishes snapshots as it does with a Swift `LicenseProvider`. The Rust
-session retains completed effects across clock failures and decides whether a failed
-write can be retried. Use `Session::stage_provider_completion` when native provider
-work finishes, then call `Session::complete_provider_effect` when the awaiting
-host resumes so cancellation can discard validation without discarding a known
-activation or release. The factory must create a fresh driver on each call so
-reload can validate a saved record before replacing the live session.
-
 ## Rust and C installation
 
 Add the core to an independent Cargo workspace using a published full Git revision:
@@ -391,8 +380,10 @@ to write that candidate. Pass `record.as_ref()` to APIs expecting `&Record`.
 A Rust bridge can use `Reply::into_wire_parts()` to get session metadata and
 separate persistence bytes. When the native bridge owns the provider, use
 `Reply::into_native_provider_wire_parts()` to retain the request in Rust and
-return only its receipt ID. Swift hosts pass the two buffers as
-`LicenseSessionReply` from their `LicenseSessionDriver`.
+return only its receipt ID. Stage a completed native provider response with
+`Session::stage_provider_completion`, then call `Session::complete_provider_effect`
+when the awaiting host resumes. This lets cancellation discard a validation result
+while preserving a known activation or release for persistence.
 C callers read the `persist` receipt ID with `software_licensing_json_view`
 and copy the record from `software_licensing_json_persistence_record` before
 destroying the result owner. Write those UTF-8 bytes atomically before sending
