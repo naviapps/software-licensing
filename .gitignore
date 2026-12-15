@@ -4,9 +4,6 @@
 /.swiftpm/
 /.native-build/
 /Artifacts/
-/bindings/dotnet/**/bin/
-/bindings/dotnet/**/obj/
-/bindings/dotnet/runtimes/
 __pycache__/
 .DS_Store
 *.xcresult
