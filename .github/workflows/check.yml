@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    uses: naviapps/sdk-tooling/.github/workflows/check-sdk.yml@e2c5b5483556bd1aac7907b9851ef292b0ee5016
+    uses: naviapps/sdk-tooling/.github/workflows/check-sdk.yml@5433a7ca9d0e442f29e7be863c2064273453aae5
     with:
       platform: ${{ inputs.platform || 'all' }}
       windows: rust
