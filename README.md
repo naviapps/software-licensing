@@ -38,9 +38,10 @@ Process each returned effect before continuing the operation.
 
 1. For `Effect::Provider`, perform the requested activation, validation, or
    release and deliver its `ProviderReply` to the same effect ID.
-2. For `Effect::Persist`, atomically write the supplied record and acknowledge
-   that exact attempt with `Command::Persisted`. Each retry has a new effect ID.
-   A stale or repeated acknowledgement cannot advance the operation.
+2. For `Effect::Persist`, use `Record::encode` for bounded, zeroized UTF-8 JSON.
+   Atomically write it and acknowledge that exact attempt with `Command::Persisted`.
+   Each retry has a new effect ID. A stale or repeated acknowledgement cannot
+   advance the operation.
 3. Use the returned credential-free `State` for UI and access decisions. A failed
    write can restrict access immediately. New grants and renewed deadlines
    require a successful acknowledgement.

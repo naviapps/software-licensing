@@ -1,4 +1,6 @@
-use software_licensing::{Activation, Command, Effect, ErrorCode, Policy, Session, Status};
+use software_licensing::{
+    Activation, Command, Effect, ErrorCode, Policy, Session, Status, decode_stored_record, restore,
+};
 use software_licensing_macos::KeychainLicenseStorage;
 use software_licensing_windows::WindowsLicenseStorage;
 
@@ -32,9 +34,14 @@ fn main() {
         })
         .unwrap();
     assert!(!staged.state.plan.is_licensed);
-    let Some(Effect::Persist { id, .. }) = staged.effect else {
+    let Some(Effect::Persist { id, record }) = staged.effect else {
         panic!("Expected a persistence effect for the synthetic entitlement");
     };
+    let bytes = record.encode().unwrap();
+    assert_eq!(
+        restore(Some(decode_stored_record(&bytes).unwrap())).unwrap(),
+        *record
+    );
 
     let acknowledge = || Command::Persisted {
         id,

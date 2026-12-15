@@ -2,6 +2,7 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io;
+use zeroize::Zeroizing;
 
 /// Confidential intent saved before issuing a remote activation. A restart cannot
 /// establish whether its request ran, so automatic activation replay is forbidden.
@@ -97,6 +98,13 @@ impl RecordAccess<'_> {
 }
 
 impl Record {
+    /// Encode a persistence effect as bounded, zeroized UTF-8 JSON.
+    pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Failure> {
+        let mut bytes = Zeroizing::new(Vec::new());
+        write_stored_json(self, &mut *bytes)?;
+        Ok(bytes)
+    }
+
     pub fn validated(mut self) -> Result<Self, Failure> {
         if !matches!(self.version, 1 | 2) {
             return Err(Failure::new(ErrorCode::UnsupportedVersion));
@@ -182,24 +190,35 @@ pub fn decode_stored_record(bytes: &[u8]) -> Result<Value, Failure> {
     }
     // Legacy hosts normalized JSON before sending it under the command limit.
     // Count the compact UTF-8 representation without retaining a serialized copy.
-    serde_json::to_writer(RecordBudget(MAX_BYTES), &value)
-        .map_err(|_| Failure::new(ErrorCode::InvalidData))?;
+    write_stored_json(&value, io::sink())?;
     Ok(value)
 }
 
-struct RecordBudget(usize);
+fn write_stored_json(value: &impl Serialize, destination: impl io::Write) -> Result<(), Failure> {
+    let output = RecordWriter {
+        destination,
+        remaining: MAX_BYTES,
+    };
+    serde_json::to_writer(output, value).map_err(|_| Failure::new(ErrorCode::InvalidData))
+}
 
-impl io::Write for RecordBudget {
+struct RecordWriter<W> {
+    destination: W,
+    remaining: usize,
+}
+
+impl<W: io::Write> io::Write for RecordWriter<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self
-            .0
-            .checked_sub(bytes.len())
-            .ok_or(io::ErrorKind::FileTooLarge)?;
-        Ok(bytes.len())
+        if bytes.len() > self.remaining {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let written = self.destination.write(bytes)?;
+        self.remaining -= written;
+        Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.destination.flush()
     }
 }
 
@@ -215,7 +234,7 @@ fn decode_utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> Result<Value, Failure
     let text = char::decode_utf16(units.iter().copied().map(read))
         .collect::<Result<String, _>>()
         .map_err(|_| Failure::new(ErrorCode::StorageFailure))?;
-    parse_stored_json(zeroize::Zeroizing::new(text).as_bytes())
+    parse_stored_json(Zeroizing::new(text).as_bytes())
 }
 
 fn decode_utf32(bytes: &[u8], read: fn([u8; 4]) -> u32) -> Result<Value, Failure> {
@@ -230,7 +249,7 @@ fn decode_utf32(bytes: &[u8], read: fn([u8; 4]) -> u32) -> Result<Value, Failure
         .map(char::from_u32)
         .collect::<Option<String>>()
         .ok_or_else(|| Failure::new(ErrorCode::StorageFailure))?;
-    parse_stored_json(zeroize::Zeroizing::new(text).as_bytes())
+    parse_stored_json(Zeroizing::new(text).as_bytes())
 }
 
 /// Restore the canonical record only. Unsupported schemas never replace stored bytes.
@@ -244,4 +263,72 @@ pub fn restore(value: Option<Value>) -> Result<Record, Failure> {
     serde_json::from_value::<Record>(value)
         .map_err(|_| Failure::new(ErrorCode::InvalidData))?
         .validated()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persistence_encoding_matches_compact_json_and_restores_the_record() {
+        let record = Record {
+            pending_activation: Some(PendingActivation {
+                license_key: Some("fixture-\"-é".into()),
+                started_at: 1_000.0,
+            }),
+            observed_at: Some(1_000.0),
+            ..Record::default()
+        };
+        let bytes = record.encode().unwrap();
+        assert_eq!(bytes.as_slice(), serde_json::to_vec(&record).unwrap());
+        assert_eq!(
+            restore(Some(decode_stored_record(&bytes).unwrap())),
+            Ok(record)
+        );
+    }
+
+    #[test]
+    fn encoding_and_decoding_share_the_inclusive_serialized_byte_budget() {
+        let mut record = Record {
+            pending_activation: Some(PendingActivation {
+                license_key: Some(String::new()),
+                started_at: 1_000.0,
+            }),
+            ..Record::default()
+        };
+        let overhead = record.encode().unwrap().len();
+        let key = record
+            .pending_activation
+            .as_mut()
+            .unwrap()
+            .license_key
+            .as_mut()
+            .unwrap();
+        // JSON encodes each quote as two bytes.
+        key.push_str(&"\"".repeat((MAX_BYTES - overhead) / 2));
+        if (MAX_BYTES - overhead) % 2 == 1 {
+            key.push('a');
+        }
+        let at_limit = record.encode().unwrap();
+        assert_eq!(at_limit.len(), MAX_BYTES);
+        assert!(decode_stored_record(&at_limit).is_ok());
+
+        record
+            .pending_activation
+            .as_mut()
+            .unwrap()
+            .license_key
+            .as_mut()
+            .unwrap()
+            .push('a');
+        assert_eq!(
+            record.encode().err(),
+            Some(Failure::new(ErrorCode::InvalidData))
+        );
+        let oversized = serde_json::to_vec(&record).unwrap();
+        assert_eq!(
+            decode_stored_record(&oversized),
+            Err(Failure::new(ErrorCode::InvalidData))
+        );
+    }
 }
