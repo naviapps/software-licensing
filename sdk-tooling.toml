@@ -7,8 +7,6 @@ rust_packages = ["software-licensing", "software-licensing-macos", "software-lic
 
 [distribution.macos]
 commands = [
-  ["cargo", "fetch", "--locked"],
-  ["mise", "run", "check-source"],
   ["sdk-tooling", "quality", "check"],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
@@ -17,7 +15,5 @@ commands = [
 commands = [
   ["rustup", "install", "--no-self-update"],
   ["rustup", "target", "add", "x86_64-pc-windows-msvc"],
-  ["cargo", "fetch", "--locked", "--target", "x86_64-pc-windows-msvc"],
-  ["cargo", "test", "--workspace", "--locked", "--offline", "--target", "x86_64-pc-windows-msvc"],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust", "--windows-architecture", "x64"],
 ]

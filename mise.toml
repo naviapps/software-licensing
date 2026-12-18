@@ -32,5 +32,5 @@ run = [
 ]
 
 [tasks.check-distribution]
-description = "Run the host source and independent Rust consumer checks"
+description = "Run the host distribution plan"
 run = [{ task = "sdk-tooling", args = ["distribution", "check"] }]

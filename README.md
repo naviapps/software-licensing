@@ -139,22 +139,24 @@ mise exec -- cargo fetch --locked
 mise run check
 ```
 
-The source gate runs formatting, Clippy, and offline tests against the lockfile.
-The [SDK workflow](.github/workflows/check.yml) checks Rust on macOS and Windows
-x64. Fixtures use synthetic replies and disposable storage.
+The source gate runs formatting, Clippy, and offline workspace tests against the
+lockfile. The [SDK workflow](.github/workflows/check.yml) runs this gate on macOS
+and locked workspace tests on Windows x64. Fixtures use synthetic replies and
+disposable storage.
 
 Run `mise run check-distribution` from a clean, complete SDK checkout on macOS or
-Windows x64 to test the platform plan and a Cargo client resolved from the exact
-Git commit. To run just that independent Git client, use:
+Windows x64. The [distribution plan](sdk-tooling.toml) runs static quality checks
+on macOS and runs an independent Cargo client resolved from the exact Git commit
+on both platforms. Run the client check directly with the following command.
 
 ```sh
 mise run sdk-tooling -- rust-c-consumers --language rust
 ```
 
 For Windows, install Visual Studio C++ tools for the x64 target and add
-`--windows-architecture x64` to the client check. The
-[distribution plan](sdk-tooling.toml) declares the checks for both platforms.
-You can also run them from the intended commit on `main`:
+`--windows-architecture x64` to the client check. The distribution plan installs
+the pinned Rust toolchain and x64 target on Windows. You can run the distribution
+checks for the intended commit on `main` with GitHub Actions.
 
 ```sh
 gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
