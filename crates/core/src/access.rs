@@ -17,62 +17,51 @@ pub fn access_reply(mut input: AccessInput) -> Result<Option<ProviderReply>, Fai
     valid_time(input.now)?;
     normalize_identifier(&mut input.source, checked_identifier)?;
     normalize_identifier(&mut input.plan_identifier, checked_plan_identifier)?;
-    let matches = input.activation.as_ref().is_some_and(|a| {
+    let matches_activation = input.activation.as_ref().is_some_and(|a| {
         a.source == input.source
             && a.plan_identifier == input.plan_identifier
             && a.license_key.is_none()
             && a.activation_identifier.is_none()
             && a.expires_at.is_none()
     });
-    Ok(match input.operation {
-        Operation::Activate if input.license_key.is_some() => Some(ProviderReply::Failed {
-            failure: read_only_failure(ErrorCode::InvalidLicenseKey),
-        }),
-        Operation::Validate if !matches => Some(ProviderReply::Validated {
-            validation: Validation {
-                is_valid: false,
-                plan_identifier: None,
+    let reply = match (input.operation, input.has_access) {
+        (Operation::Activate, _) if input.license_key.is_some() => {
+            rejected(ErrorCode::InvalidLicenseKey)
+        }
+        (Operation::Validate, _) if !matches_activation => validated(false),
+        (Operation::Deactivate, _) if matches_activation => ProviderReply::Deactivated,
+        (Operation::Deactivate, _) | (_, Some(false)) => rejected(ErrorCode::InvalidLicense),
+        (_, None) => return Ok(None),
+        (Operation::Activate, Some(true)) => ProviderReply::Activated {
+            activation: Activation {
+                source: input.source,
+                plan_identifier: input.plan_identifier,
+                activated_at: input.now,
+                license_key: None,
+                activation_identifier: None,
                 expires_at: None,
             },
-        }),
-        Operation::Deactivate => Some(if matches {
-            ProviderReply::Deactivated
-        } else {
-            ProviderReply::Failed {
-                failure: read_only_failure(ErrorCode::InvalidLicense),
-            }
-        }),
-        _ => match input.has_access {
-            None => None,
-            Some(false) => Some(ProviderReply::Failed {
-                failure: read_only_failure(ErrorCode::InvalidLicense),
-            }),
-            Some(true) if input.operation == Operation::Activate => {
-                Some(ProviderReply::Activated {
-                    activation: Activation {
-                        source: input.source,
-                        plan_identifier: input.plan_identifier,
-                        activated_at: input.now,
-                        license_key: None,
-                        activation_identifier: None,
-                        expires_at: None,
-                    },
-                })
-            }
-            Some(true) => Some(ProviderReply::Validated {
-                validation: Validation {
-                    is_valid: true,
-                    plan_identifier: None,
-                    expires_at: None,
-                },
-            }),
         },
-    })
+        (Operation::Validate, Some(true)) => validated(true),
+    };
+    Ok(Some(reply))
 }
 
-fn read_only_failure(code: ErrorCode) -> Failure {
-    Failure {
-        mutation_outcome: Some(MutationOutcome::NotApplied),
-        ..Failure::new(code)
+fn validated(is_valid: bool) -> ProviderReply {
+    ProviderReply::Validated {
+        validation: Validation {
+            is_valid,
+            plan_identifier: None,
+            expires_at: None,
+        },
+    }
+}
+
+fn rejected(code: ErrorCode) -> ProviderReply {
+    ProviderReply::Failed {
+        failure: Failure {
+            mutation_outcome: Some(MutationOutcome::NotApplied),
+            ..Failure::new(code)
+        },
     }
 }

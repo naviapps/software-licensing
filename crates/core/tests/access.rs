@@ -153,7 +153,7 @@ fn validation_and_deactivation_reject_mismatched_records_without_checking_access
         Some(instance),
         Some(expiry),
     ] {
-        for access in [None, Some(true)] {
+        for access in [None, Some(false), Some(true)] {
             expect_reply(
                 input(Operation::Validate, activation.clone(), access),
                 validated(false),
