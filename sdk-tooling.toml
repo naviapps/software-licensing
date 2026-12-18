@@ -1,5 +1,5 @@
 [tooling]
-revision = "5433a7ca9d0e442f29e7be863c2064273453aae5"
+revision = "a971f8b62a7e2fa03c060250d6f7ea42caeb6652"
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/software-licensing.git"
@@ -8,6 +8,13 @@ rust_packages = ["software-licensing", "software-licensing-macos", "software-lic
 [distribution.macos]
 commands = [
   ["sdk-tooling", "quality", "check"],
+  [
+    "cargo",
+    "fetch",
+    "--locked",
+    "--manifest-path",
+    "{tooling-rust}/crates/cargo-registry/Cargo.toml",
+  ],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
 
@@ -15,5 +22,12 @@ commands = [
 commands = [
   ["rustup", "install", "--no-self-update"],
   ["rustup", "target", "add", "x86_64-pc-windows-msvc"],
+  [
+    "cargo",
+    "fetch",
+    "--locked",
+    "--manifest-path",
+    "{tooling-rust}/crates/cargo-registry/Cargo.toml",
+  ],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust", "--windows-architecture", "x64"],
 ]

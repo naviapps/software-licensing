@@ -147,7 +147,9 @@ disposable storage.
 Run `mise run check-distribution` from a clean, complete SDK checkout on macOS or
 Windows x64. The [distribution plan](sdk-tooling.toml) runs static quality checks
 on macOS and runs an independent Cargo client resolved from the exact Git commit
-on both platforms. Run the client check directly with the following command.
+on both platforms. To run the client check directly, prepare the [pinned registry
+helper's locked dependencies](https://github.com/naviapps/sdk-tooling/blob/main/docs/REFERENCE.md#git-and-registry-rust-packages)
+in the producer Cargo home first.
 
 ```sh
 mise run sdk-tooling -- rust-c-consumers --language rust
