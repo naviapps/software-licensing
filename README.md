@@ -152,7 +152,7 @@ helper's locked dependencies](https://github.com/naviapps/sdk-tooling/blob/main/
 in the producer Cargo home first.
 
 ```sh
-mise run sdk-tooling -- rust-c-consumers --language rust
+mise run sdk-tooling -- rust-consumers
 ```
 
 For Windows, install Visual Studio C++ tools for the x64 target and add

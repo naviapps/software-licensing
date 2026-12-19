@@ -1,19 +1,19 @@
 [tooling]
-revision = "b77b99603a43d9b4a66015a0288b9c5e7b44eda1"
+revision = "280375953f35c82e588dd716f680c4360cda8f6f"
 
-[checks.rust_c]
+[checks.rust_consumers]
 git_url = "https://github.com/naviapps/software-licensing.git"
 rust_packages = ["software-licensing", "software-licensing-macos", "software-licensing-windows"]
 
 [distribution.macos]
 commands = [
   ["sdk-tooling", "quality", "check"],
-  ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
+  ["sdk-tooling", "rust-consumers"],
 ]
 
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
   ["rustup", "target", "add", "x86_64-pc-windows-msvc"],
-  ["sdk-tooling", "rust-c-consumers", "--language", "rust", "--windows-architecture", "x64"],
+  ["sdk-tooling", "rust-consumers", "--windows-architecture", "x64"],
 ]
