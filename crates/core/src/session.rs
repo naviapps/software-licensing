@@ -67,24 +67,16 @@ pub enum Command {
 }
 #[derive(Clone)]
 pub enum Effect {
-    Provider {
-        id: u64,
-        operation: Operation,
-        license_key: Option<String>,
-        activation: Option<Activation>,
-    },
-    Persist {
-        id: u64,
-        record: Arc<Record>,
-    },
+    Provider { id: u64, intent: ProviderIntent },
+    Persist { id: u64, record: Arc<Record> },
 }
 impl std::fmt::Debug for Effect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Provider { id, operation, .. } => f
+            Self::Provider { id, intent } => f
                 .debug_struct("Provider")
                 .field("id", id)
-                .field("operation", operation)
+                .field("operation", &intent.operation())
                 .finish_non_exhaustive(),
             Self::Persist { id, .. } => f
                 .debug_struct("Persist")
@@ -838,27 +830,38 @@ impl Session {
         Ok(self.begin_provider(id, operation))
     }
     fn begin_provider(&mut self, id: u64, operation: Operation) -> Effect {
-        let (license_key, activation) = match operation {
-            Operation::Activate => (
-                self.record
+        let intent = match operation {
+            Operation::Activate => ProviderIntent::Activate {
+                license_key: self
+                    .record
                     .pending_activation
                     .as_ref()
-                    .and_then(|pending| pending.license_key.clone()),
-                None,
-            ),
-            Operation::Validate | Operation::Deactivate => (None, self.record.activation.clone()),
+                    .expect("activation requires a saved intent")
+                    .license_key
+                    .clone()
+                    .map(Zeroizing::new),
+            },
+            Operation::Validate => ProviderIntent::Validate {
+                activation: self
+                    .record
+                    .activation
+                    .clone()
+                    .expect("validation requires an activation"),
+            },
+            Operation::Deactivate => ProviderIntent::Deactivate {
+                activation: self
+                    .record
+                    .activation
+                    .clone()
+                    .expect("deactivation requires an activation"),
+            },
         };
         self.flight = InFlight::Provider {
             id,
             operation,
             receipt: None,
         };
-        Effect::Provider {
-            id,
-            operation,
-            license_key,
-            activation,
-        }
+        Effect::Provider { id, intent }
     }
     fn next_id(&mut self) -> Result<u64, Failure> {
         self.sequence = self

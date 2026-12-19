@@ -79,10 +79,10 @@ fn persist_effect(reply: &Reply) -> (u64, &Record) {
 
 #[track_caller]
 fn provider_effect(reply: &Reply) -> (u64, Operation) {
-    let Some(Effect::Provider { id, operation, .. }) = reply.effect else {
+    let Some(Effect::Provider { id, intent }) = &reply.effect else {
         panic!("Expected a provider effect");
     };
-    (id, operation)
+    (*id, intent.operation())
 }
 
 #[track_caller]
@@ -97,17 +97,11 @@ fn resumed_provider_is_due(
         assert!(skipped.effect.is_none() && !skipped.needs_refresh);
     }
     let due = refresh_if_due(session, deadline);
-    let Some(Effect::Provider {
-        id,
-        operation,
-        license_key: None,
-        activation: Some(credential),
-    }) = due.effect
-    else {
+    let Some(Effect::Provider { id, intent }) = due.effect else {
         panic!("Expected the saved instance at the exact deadline");
     };
-    assert_eq!(operation, expected_operation);
-    assert_eq!(credential, activation());
+    assert_eq!(intent.operation(), expected_operation);
+    assert_eq!(intent.activation(), Some(&activation()));
     id
 }
 
@@ -349,8 +343,7 @@ fn verified_replacement_preserves_an_occupied_remote_identity_for_release() {
         assert_eq!(record.activation.as_ref(), Some(&original));
         let release = persist(&mut s, release, 1100.0);
         let Some(Effect::Provider {
-            operation: Operation::Deactivate,
-            activation: Some(saved),
+            intent: ProviderIntent::Deactivate { activation: saved },
             ..
         }) = release.effect
         else {
@@ -397,8 +390,7 @@ fn verified_renewal_can_update_the_same_normalized_remote_identity() {
     let release = s.dispatch(Command::Deactivate { now: 1201.0 }).unwrap();
     let release = persist(&mut s, release, 1201.0);
     let Some(Effect::Provider {
-        operation: Operation::Deactivate,
-        activation: Some(saved),
+        intent: ProviderIntent::Deactivate { activation: saved },
         ..
     }) = release.effect
     else {
@@ -446,14 +438,15 @@ fn a_mismatched_activation_reply_retains_the_pending_request_and_uncertain_error
     let started = persist(&mut s, prepared, 1000.0);
     let Some(Effect::Provider {
         id,
-        license_key,
-        operation: Operation::Activate,
-        ..
+        intent: ProviderIntent::Activate { license_key },
     }) = started.effect
     else {
         panic!("Expected activation request");
     };
-    assert_eq!(license_key.as_deref(), Some("PRIVATE-KEY"));
+    assert_eq!(
+        license_key.as_deref().map(String::as_str),
+        Some("PRIVATE-KEY")
+    );
     let mut unrelated = activation();
     unrelated.license_key = Some(" OTHER\u{200b}- KEY\n".into());
     unrelated.activation_identifier = Some("unrelated-instance".into());
@@ -722,7 +715,7 @@ fn validation_cooldown_survives_restore_and_keeps_the_original_grace_deadline() 
         assert!(matches!(
             refresh(&mut original, deadline - 1.0).effect,
             Some(Effect::Provider {
-                operation: Operation::Validate,
+                intent: ProviderIntent::Validate { .. },
                 ..
             })
         ));
@@ -775,7 +768,7 @@ fn automatic_refresh_honors_saved_failure_cooldown_during_clock_rollback() {
         assert!(matches!(
             due.effect,
             Some(Effect::Provider {
-                operation: Operation::Validate,
+                intent: ProviderIntent::Validate { .. },
                 ..
             })
         ));
@@ -890,9 +883,9 @@ fn version_one_records_upgrade_in_memory_and_keep_the_next_due_refresh() {
         let due = refresh_if_due(&mut s, FIRST_REFRESH_DUE);
         let Some(Effect::Provider {
             id,
-            operation: Operation::Validate,
-            license_key: None,
-            activation: Some(credential),
+            intent: ProviderIntent::Validate {
+                activation: credential,
+            },
         }) = due.effect
         else {
             panic!("Expected validation of the retained remote instance")
@@ -1188,7 +1181,7 @@ fn verified_release_requires_a_pending_deactivation_and_an_idle_session() {
     assert!(matches!(
         release.effect,
         Some(Effect::Provider {
-            operation: Operation::Deactivate,
+            intent: ProviderIntent::Deactivate { .. },
             ..
         })
     ));
@@ -1553,8 +1546,7 @@ fn retry_receipts_are_unique_and_release_only_the_matching_saved_candidate() {
     let r = persist(&mut s, retry, 1101.0);
     let Some(Effect::Provider {
         id: release,
-        operation: Operation::Deactivate,
-        activation: Some(saved),
+        intent: ProviderIntent::Deactivate { activation: saved },
         ..
     }) = r.effect
     else {
@@ -1716,8 +1708,7 @@ fn interrupted_deactivation_resumes_immediately_after_restore() {
         assert!(matches!(
             resumed.effect,
             Some(Effect::Provider {
-                operation: Operation::Deactivate,
-                activation: Some(_),
+                intent: ProviderIntent::Deactivate { activation: _ },
                 ..
             })
         ));
@@ -1850,7 +1841,7 @@ fn repeated_key_validates_existing_instance_and_replacement_requires_deactivatio
     assert!(matches!(
         r.effect,
         Some(Effect::Provider {
-            operation: Operation::Validate,
+            intent: ProviderIntent::Validate { .. },
             ..
         })
     ));
@@ -1893,8 +1884,7 @@ fn instance_only_activation_rejects_replacement_and_retains_its_release_identity
     assert_eq!(record.activation.as_ref(), Some(&original));
     let release = persist(&mut s, release, 1001.0);
     let Some(Effect::Provider {
-        operation: Operation::Deactivate,
-        activation: Some(saved),
+        intent: ProviderIntent::Deactivate { activation: saved },
         ..
     }) = release.effect
     else {
@@ -1977,7 +1967,7 @@ fn activation_expiring_in_flight_retains_its_instance_without_granting_access() 
     assert!(matches!(
         r.effect,
         Some(Effect::Provider {
-            operation: Operation::Deactivate,
+            intent: ProviderIntent::Deactivate { .. },
             ..
         })
     ));

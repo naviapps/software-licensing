@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 use software_licensing::{
     Activation, Command, Effect, EffectCompletion, ErrorCode, Failure, LicenseRefreshOutcome,
-    Operation, Policy, ProviderReply, Record, Reply, Session, Validation,
+    Operation, Policy, ProviderIntent, ProviderReply, Record, Reply, Session, Validation,
 };
 use std::sync::Arc;
 
@@ -42,10 +42,10 @@ fn pending_write(reply: Reply) -> (u64, Arc<Record>) {
 }
 
 fn provider_id(reply: Reply, expected: Operation) -> u64 {
-    let Some(Effect::Provider { id, operation, .. }) = reply.effect else {
+    let Some(Effect::Provider { id, intent }) = reply.effect else {
         panic!("Expected a provider effect");
     };
-    assert_eq!(operation, expected);
+    assert_eq!(intent.operation(), expected);
     id
 }
 
@@ -309,7 +309,7 @@ proptest! {
         let provider = session.complete_effect(
             prepare_id, EffectCompletion::Persisted(true), Some(NOW),
         ).unwrap();
-        let Some(Effect::Provider { id, operation: Operation::Activate, .. }) = provider.effect else {
+        let Some(Effect::Provider { id, intent: ProviderIntent::Activate { .. } }) = provider.effect else {
             panic!("An activation starts only after its intent is durable");
         };
         let completion = || EffectCompletion::Provider(if lost_provider_reply {

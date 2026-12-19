@@ -36,8 +36,9 @@ read or restore failure as a recovery case and retain the original bytes.
 
 Process each returned effect before continuing the operation.
 
-1. For `Effect::Provider`, perform the requested activation, validation, or
-   release and deliver its `ProviderReply` to the same effect ID.
+1. For `Effect::Provider`, pass its typed `ProviderIntent` to the provider and
+   deliver the `ProviderReply` to the same effect ID. Validation and release
+   always carry the saved activation for issuer checks.
 2. For `Effect::Persist`, use `Record::encode` for bounded, zeroized UTF-8 JSON.
    Atomically write it and acknowledge that exact attempt with `Command::Persisted`.
    Each retry has a new effect ID. A stale or repeated acknowledgement cannot

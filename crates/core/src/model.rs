@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use unicode_general_category::{GeneralCategory, get_general_category};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const MAX_CREDENTIAL_BYTES: usize = 4096;
 
@@ -105,6 +105,47 @@ pub enum Operation {
     Activate,
     Validate,
     Deactivate,
+}
+
+/// Provider work with the credentials required by each operation. A keyless
+/// activation is valid for host-owned access checks. Debug redacts credentials.
+#[derive(Clone)]
+pub enum ProviderIntent {
+    Activate {
+        license_key: Option<Zeroizing<String>>,
+    },
+    Validate {
+        activation: Activation,
+    },
+    Deactivate {
+        activation: Activation,
+    },
+}
+
+impl ProviderIntent {
+    pub fn operation(&self) -> Operation {
+        match self {
+            Self::Activate { .. } => Operation::Activate,
+            Self::Validate { .. } => Operation::Validate,
+            Self::Deactivate { .. } => Operation::Deactivate,
+        }
+    }
+
+    /// The saved identity, available for issuer checks before provider execution.
+    pub fn activation(&self) -> Option<&Activation> {
+        match self {
+            Self::Activate { .. } => None,
+            Self::Validate { activation } | Self::Deactivate { activation } => Some(activation),
+        }
+    }
+}
+
+impl std::fmt::Debug for ProviderIntent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderIntent")
+            .field("operation", &self.operation())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Credential-bearing provider record; Debug intentionally redacts all fields.
