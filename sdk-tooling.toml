@@ -1,5 +1,5 @@
 [tooling]
-revision = "875fe4412cb6ecf8a0d72f42505ba4ce7f629c88"
+revision = "3fa180b084649756797c232390a84cc1b2a5d85d"
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/software-licensing.git"
