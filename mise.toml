@@ -1,0 +1,45 @@
+min_version = "2026.12.14"
+
+[settings]
+# Keep pinned tools ahead of system copies inside tasks.
+activate_aggressive = true
+idiomatic_version_file_enable_tools = ["rust"]
+
+[tools]
+dprint = "0.67.1"
+arbitre = "3.1.0"
+"github:bnjbvr/cargo-machete" = { version = "0.10.1", platforms.windows-arm64.asset_pattern = "*-x86_64-pc-windows-msvc.tar.gz" }
+
+[tasks.sdk-tooling]
+vars.sdk_tooling_tool = """
+{%- set revision = read_toml(path='sdk-tooling.toml')['tooling']['revision'] -%}
+{%- if revision is matching(pat='^[0-9a-f]{40}$') -%}
+cargo:https://github.com/naviapps/rust-sdk-tooling[crate=sdk-tooling,bin=sdk-tooling,locked=true]@rev:{{ revision }}
+{%- else -%}
+{{ throw(message='Declare a full lowercase SDK Tooling SHA in sdk-tooling.toml') }}
+{%- endif -%}
+"""
+run = [
+  'mise install "{{ vars.sdk_tooling_tool }}"',
+  'mise exec "{{ vars.sdk_tooling_tool }}" -- sdk-tooling',
+]
+
+[tasks.check-source]
+description = "Check Rust formatting, lint and tests"
+alias = "check"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --workspace --all-targets --locked --offline -- -D warnings",
+  "cargo test --workspace --locked --offline",
+]
+
+[tasks.check-quality]
+description = "Check unused Rust dependencies and GitHub Actions workflows"
+run = [
+  "cargo-machete .",
+  "arbitre --profile=correctness --no-online --shellcheck= --pyflakes=",
+]
+
+[tasks.check-distribution]
+description = "Run the host distribution plan"
+run = [{ task = "sdk-tooling", args = ["distribution", "check"] }]
