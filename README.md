@@ -44,6 +44,18 @@ channel = "1.100.1"
 profile = "minimal"
 ```
 
+Put rustup's Cargo bin directory first on your terminal's `PATH`. On macOS and
+Linux, set it in your shell.
+
+```sh
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+```
+
+On Windows, put `%USERPROFILE%\.cargo\bin` first in your terminal's `Path`,
+using the `bin` directory under `CARGO_HOME` if set.
+
+Initialize the project.
+
 ```sh
 cargo init --edition 2024
 ```
