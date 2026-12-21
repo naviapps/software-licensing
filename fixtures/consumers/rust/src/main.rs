@@ -1,9 +1,13 @@
+mod local_access;
+
 use software_licensing::{
     Activation, Command, Effect, ErrorCode, Policy, Session, Status, decode_stored_record, restore,
 };
 use software_licensing_storage::{macos::KeychainLicenseStorage, windows::WindowsLicenseStorage};
 
 fn main() {
+    local_access::main().expect("The local-access example should restore its grant");
+
     // Both native storage adapters validate arguments before accessing storage.
     assert!(KeychainLicenseStorage::new("", "record").is_err());
     assert!(WindowsLicenseStorage::new("relative", "fixture").is_err());
