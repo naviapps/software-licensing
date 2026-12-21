@@ -4,6 +4,5 @@
 /.swiftpm/
 /.native-build/
 /Artifacts/
-__pycache__/
 .DS_Store
 *.xcresult
