@@ -28,6 +28,10 @@ crate, use its matching core revision so both sides share the same Rust types.
 
 ## Run a local-access example
 
+Install [rustup](https://rust-lang.org/tools/install/). On Windows, use the
+MSVC toolchain with the Visual Studio C++ Build Tools and Windows SDK.
+Follow the [MSVC setup guide](https://rust-lang.github.io/rustup/installation/windows-msvc.html).
+
 Create a directory outside the SDK checkout and any existing Cargo workspace.
 
 ```sh
@@ -51,16 +55,25 @@ Linux, set it in your shell.
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 ```
 
-On Windows, put `%USERPROFILE%\.cargo\bin` first in your terminal's `Path`,
-using the `bin` directory under `CARGO_HOME` if set.
+On Windows, run this in PowerShell.
+
+```powershell
+$cargoHome = if ($env:CARGO_HOME) {
+    $env:CARGO_HOME
+} else {
+    Join-Path $env:USERPROFILE '.cargo'
+}
+$env:Path = "$(Join-Path $cargoHome 'bin');$env:Path"
+```
 
 Initialize the project.
 
 ```sh
-cargo init --edition 2024
+cargo init --bin --edition 2024
 ```
 
-Add the core dependency above. Copy the
+Add the core dependency above to the existing `[dependencies]` table in
+`Cargo.toml`. Copy the
 [local-access example](fixtures/consumers/rust/src/local_access.rs) from the
 selected SDK revision into `src/main.rs` and run `cargo run` from the project
 directory. It uses a test clock, an in-memory record, and a simulated positive
