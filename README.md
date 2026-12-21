@@ -28,12 +28,31 @@ crate, use its matching core revision so both sides share the same Rust types.
 
 ## Run a local-access example
 
-Create a binary with `cargo new --bin licensing-example` and add the core
-dependency above. Copy the [local-access example](fixtures/consumers/rust/src/local_access.rs)
-from the selected SDK revision into `licensing-example/src/main.rs`, then run
-`cargo run` from that project. It uses a test clock, an in-memory record, and a
-simulated positive access check. The installed Git consumer check runs this
-same example.
+Create a directory outside the SDK checkout and any existing Cargo workspace.
+
+```sh
+mkdir licensing-example
+cd licensing-example
+```
+
+With rustup, save a `rust-toolchain.toml` with the Rust release [pinned by the
+SDK revision](rust-toolchain.toml) before initializing the project.
+
+```toml
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+```
+
+```sh
+cargo init --edition 2024
+```
+
+Add the core dependency above. Copy the
+[local-access example](fixtures/consumers/rust/src/local_access.rs) from the
+selected SDK revision into `src/main.rs` and run `cargo run` from the project
+directory. It uses a test clock, an in-memory record, and a simulated positive
+access check. The installed Git consumer check runs the same example.
 
 ## Drive the session
 
