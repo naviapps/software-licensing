@@ -18,6 +18,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    uses: naviapps/rust-sdk-tooling/.github/workflows/check-sdk.yml@874d4a391e895ca9983234cae0c63295d56fd68a
+    uses: naviapps/rust-sdk-tooling/.github/workflows/check-sdk.yml@dc75b785fa6023b13e5418a8ce496175042c0630
     with:
       platform: ${{ inputs.platform || 'all' }}
+      macos-rust-only: true
+      macos-fetch-host-only: true
