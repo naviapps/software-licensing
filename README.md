@@ -227,7 +227,6 @@ requires the Visual Studio x64 C++ tools.
 ## License
 
 SoftwareLicensing uses the [MIT License](LICENSE). The Rust macOS storage adapter
-calls Apple's Security framework directly. Its
-[LicenseKit notice](ThirdParty/LicenseKit/LICENSE) records the origin of the
-Keychain implementation. When distributing binaries, retain the applicable notices
-from the selected Cargo dependencies and the Rust toolchain used to produce them.
+calls Apple's Security framework directly. When distributing binaries, retain the
+applicable notices from the selected Cargo dependencies and the Rust toolchain
+used to produce them.
