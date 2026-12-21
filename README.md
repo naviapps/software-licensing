@@ -14,17 +14,23 @@ resulting state.
 
 Use Rust 1.99 or later. Select a published Git commit and replace
 `<published-commit-sha>` with its full SHA. Use the example from that same
-revision and keep your application's `Cargo.lock`. Add the optional storage
-crate to use the native adapter for your platform. Omit it if you supply storage.
+revision and keep your application's `Cargo.lock`.
 
 ```toml
 [dependencies]
 software-licensing = { git = "https://github.com/naviapps/software-licensing.git", rev = "<published-commit-sha>" }
+```
+
+For macOS Keychain or Windows DPAPI, add the storage crate to the same
+`[dependencies]` table with the same revision. Cargo selects the native
+implementation for your target OS.
+
+```toml
 software-licensing-storage = { git = "https://github.com/naviapps/software-licensing.git", rev = "<published-commit-sha>" }
 ```
 
-Use the same revision for both crates. If you add a separate provider
-crate, use its matching core revision so both sides share the same Rust types.
+If you add a separate provider crate, use its matching core revision so both
+sides share the same Rust types.
 
 ## Run a local-access example
 
@@ -72,12 +78,13 @@ Initialize the project.
 cargo init --bin --edition 2024
 ```
 
-Add the core dependency above to the existing `[dependencies]` table in
+Add the `software-licensing` line above to the existing `[dependencies]` table in
 `Cargo.toml`. Copy the
 [local-access example](fixtures/consumers/rust/src/local_access.rs) from the
 selected SDK revision into `src/main.rs` and run `cargo run` from the project
 directory. It uses a test clock, an in-memory record, and a simulated positive
-access check. The installed Git consumer check runs the same example.
+access check. The installed Git consumer also runs this example as part of its
+core and storage check.
 
 ## Drive the session
 
