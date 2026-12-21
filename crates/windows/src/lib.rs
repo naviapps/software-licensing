@@ -272,5 +272,4 @@ mod native {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/temporary.rs"]
 mod tests;
