@@ -237,19 +237,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "software-licensing-macos"
+name = "software-licensing-storage"
 version = "0.1.0"
 dependencies = [
  "core-foundation",
  "security-framework-sys",
- "software-licensing",
- "zeroize",
-]
-
-[[package]]
-name = "software-licensing-windows"
-version = "0.1.0"
-dependencies = [
  "software-licensing",
  "windows-sys",
  "zeroize",

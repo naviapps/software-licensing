@@ -5,31 +5,25 @@ licenses. The core tracks access, offline grace, and interrupted operations. The
 host supplies time, executes provider and storage effects, and presents the
 resulting state.
 
-| Crate                        | Use it for                                    |
-| ---------------------------- | --------------------------------------------- |
-| `software-licensing`         | License lifecycle and access decisions        |
-| `software-licensing-macos`   | One confidential record in the macOS Keychain |
-| `software-licensing-windows` | One user-scoped DPAPI record on Windows       |
+| Crate                        | Use it for                             |
+| ---------------------------- | -------------------------------------- |
+| `software-licensing`         | License lifecycle and access decisions |
+| `software-licensing-storage` | macOS Keychain or Windows DPAPI storage |
 
 ## Add the crates
 
 Use Rust 1.99 or later. Select a published Git commit and replace
 `<published-commit-sha>` with its full SHA. Use the example from that same
-revision and keep your application's `Cargo.lock`. Add the storage dependency
-for each platform you ship, or omit both if you supply storage.
+revision and keep your application's `Cargo.lock`. Add the optional storage
+crate to use the native adapter for your platform. Omit it if you supply storage.
 
 ```toml
 [dependencies]
 software-licensing = { git = "https://github.com/naviapps/software-licensing.git", rev = "<published-commit-sha>" }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-software-licensing-macos = { git = "https://github.com/naviapps/software-licensing.git", rev = "<published-commit-sha>" }
-
-[target.'cfg(windows)'.dependencies]
-software-licensing-windows = { git = "https://github.com/naviapps/software-licensing.git", rev = "<published-commit-sha>" }
+software-licensing-storage = { git = "https://github.com/naviapps/software-licensing.git", rev = "<published-commit-sha>" }
 ```
 
-Use the same revision for all three crates. If you add a separate provider
+Use the same revision for both crates. If you add a separate provider
 crate, use its matching core revision so both sides share the same Rust types.
 
 ## Run a local-access example
@@ -183,18 +177,21 @@ effect.
 
 ## Store and recover the record
 
-Both native adapters provide `load()`, `save(&[u8])`, and `delete()` on
-their own platform and accept up to 1 MiB of plaintext. Stage the loaded bytes
-when restoring. For a persistence effect, encode the record and call
-`save(&bytes)`. Complete the effect as failed if either step fails. `delete()`
-removes the local record. Use session deactivation to release a provider instance.
+The native adapters in `software-licensing-storage` provide `load()`,
+`save(&[u8])`, and `delete()` on their own platform and accept up to 1 MiB of
+plaintext. Stage the loaded bytes when restoring. For a persistence effect,
+encode the record and call `save(&bytes)`. Complete the effect as failed if
+either step fails. `delete()` removes the local record. Use session deactivation
+to release a provider instance.
 
-- macOS uses `KeychainLicenseStorage::new(service, account)` to select one
-  generic-password item with after-first-unlock, device-only accessibility.
-  Keep the original service and account to reopen an existing item.
-- Windows uses `WindowsLicenseStorage::new(directory, namespace)` to protect
-  `license.dpapi` with current-user DPAPI. Use a private absolute directory
-  per record. Keep the namespace stable for that directory.
+- On macOS, import `software_licensing_storage::macos::KeychainLicenseStorage`.
+  Call `KeychainLicenseStorage::new(service, account)` to select one generic-password
+  item with after-first-unlock, device-only accessibility. Keep the original
+  service and account to reopen an existing item.
+- On Windows, import `software_licensing_storage::windows::WindowsLicenseStorage`.
+  Call `WindowsLicenseStorage::new(directory, namespace)` to protect `license.dpapi`
+  with current-user DPAPI. Use a private absolute directory per record. Keep the
+  namespace stable for that directory.
 - A custom store must provide confidential, atomic persistence and
   distinguish absence from a read failure. The core writes bounded, zeroized,
   UTF-8 version 2 records and upgrades version 1 in memory. The stored-record

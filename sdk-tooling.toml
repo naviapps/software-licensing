@@ -3,7 +3,7 @@ revision = "874d4a391e895ca9983234cae0c63295d56fd68a"
 
 [checks.rust_consumers]
 git_url = "https://github.com/naviapps/software-licensing.git"
-rust_packages = ["software-licensing", "software-licensing-macos", "software-licensing-windows"]
+rust_packages = ["software-licensing", "software-licensing-storage"]
 
 [distribution.macos]
 commands = [

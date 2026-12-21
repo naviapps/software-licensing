@@ -1,8 +1,7 @@
 use software_licensing::{
     Activation, Command, Effect, ErrorCode, Policy, Session, Status, decode_stored_record, restore,
 };
-use software_licensing_macos::KeychainLicenseStorage;
-use software_licensing_windows::WindowsLicenseStorage;
+use software_licensing_storage::{macos::KeychainLicenseStorage, windows::WindowsLicenseStorage};
 
 fn main() {
     // Both native storage adapters validate arguments before accessing storage.
