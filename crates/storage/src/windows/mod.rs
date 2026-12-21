@@ -34,58 +34,24 @@ impl WindowsLicenseStorage {
 }
 #[cfg(any(windows, test))]
 mod temporary {
-    use std::{
-        fs::{self, File, OpenOptions},
-        io::{self, ErrorKind},
-        path::{Path, PathBuf},
-        sync::atomic::{AtomicU64, Ordering},
-    };
-
-    pub(super) const MAX_ATTEMPTS: u64 = 32;
-
-    struct OwnedTemporary {
-        path: PathBuf,
-        remove_on_drop: bool,
-    }
-    impl Drop for OwnedTemporary {
-        fn drop(&mut self) {
-            if self.remove_on_drop {
-                let _ = fs::remove_file(&self.path);
-            }
-        }
-    }
+    use std::{fs::File, io, path::Path};
 
     pub(super) fn with_file(
         directory: &Path,
-        serial: &AtomicU64,
         operation: impl FnOnce(File, &Path) -> io::Result<()>,
     ) -> io::Result<()> {
-        for _ in 0..MAX_ATTEMPTS {
-            let path = directory.join(format!(
-                "license-{}-{}.tmp",
-                std::process::id(),
-                serial.fetch_add(1, Ordering::Relaxed)
-            ));
-            let file = match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(file) => file,
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            };
-            // Cleanup ownership starts only after create_new succeeds. The
-            // operation owns the handle, so it closes before this guard runs.
-            let mut temporary = OwnedTemporary {
-                path,
-                remove_on_drop: true,
-            };
-            operation(file, &temporary.path)?;
-            // A successful operation has moved the file to its final target.
-            temporary.remove_on_drop = false;
-            return Ok(());
-        }
-        Err(io::Error::new(
-            ErrorKind::AlreadyExists,
-            "temporary file candidates already exist",
-        ))
+        // MoveFileExW retains attributes, so create a regular file before replacement.
+        let temporary = tempfile::Builder::new()
+            .prefix("license-")
+            .suffix(".tmp")
+            .make_in(directory, |path| {
+                File::options().write(true).create_new(true).open(path)
+            })?;
+        let (file, mut path) = temporary.into_parts();
+        operation(file, &path)?;
+        // The operation moved the file. Another writer can now reuse the path.
+        path.disable_cleanup(true);
+        Ok(())
     }
 }
 #[cfg(not(windows))]
@@ -108,7 +74,6 @@ mod native {
         fs,
         io::{Read, Write},
         os::windows::{ffi::OsStrExt, fs::MetadataExt},
-        sync::atomic::AtomicU64,
     };
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -120,7 +85,6 @@ mod native {
             MoveFileExW,
         },
     };
-    static SERIAL: AtomicU64 = AtomicU64::new(0);
     const NAME: &str = "license.dpapi";
     fn failure() -> Failure {
         Failure::new(ErrorCode::StorageFailure)
@@ -239,7 +203,7 @@ mod native {
         let target = directory.join(NAME);
         check_file(&target)?;
         let encrypted = crypt(bytes, namespace, true)?;
-        temporary::with_file(directory, &SERIAL, |mut file, temporary| {
+        temporary::with_file(directory, |mut file, temporary| {
             file.write_all(encrypted.bytes())?;
             file.sync_all()?;
             drop(file);
