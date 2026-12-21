@@ -5,10 +5,6 @@ min_version = "2026.12.14"
 activate_aggressive = true
 idiomatic_version_file_enable_tools = ["rust"]
 
-[tools]
-arbitre = "3.1.0"
-"github:bnjbvr/cargo-machete" = { version = "0.10.1", platforms.windows-arm64.asset_pattern = "*-x86_64-pc-windows-msvc.tar.gz" }
-
 [tasks.sdk-tooling]
 vars.sdk_tooling_tool = """
 {%- set revision = read_toml(path='sdk-tooling.toml')['tooling']['revision'] -%}
@@ -38,6 +34,10 @@ run = [
   "cargo-machete .",
   "arbitre --profile=correctness --no-online --shellcheck= --pyflakes=",
 ]
+
+[tasks.check-quality.tools]
+arbitre = "3.1.0"
+"github:bnjbvr/cargo-machete" = { version = "0.10.1", platforms.windows-arm64.asset_pattern = "*-x86_64-pc-windows-msvc.tar.gz" }
 
 [tasks.check-distribution]
 description = "Run the host distribution plan"

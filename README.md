@@ -230,7 +230,7 @@ run `mise run check` for formatting, lint, and offline tests. For the complete
 Rust API reference, run `cargo doc --workspace --no-deps --locked`.
 
 Run `mise run check-quality` to check unused Rust dependencies and GitHub Actions
-workflows.
+workflows. The task installs its pinned lint tools when needed.
 
 From a clean, complete checkout, `mise run check-distribution` uses the
 [host distribution plan](sdk-tooling.toml) and the
