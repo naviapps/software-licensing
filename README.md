@@ -83,8 +83,7 @@ Add the `software-licensing` line above to the existing `[dependencies]` table i
 [local-access example](fixtures/consumers/rust/src/local_access.rs) from the
 selected SDK revision into `src/main.rs` and run `cargo run` from the project
 directory. It uses a test clock, an in-memory record, and a simulated positive
-access check. The installed Git consumer also runs this example as part of its
-core and storage check.
+access check. Both modes of the installed Git consumer run this example.
 
 ## Drive the session
 
@@ -227,9 +226,13 @@ workflows. The task installs its pinned lint tools when needed.
 From a clean, complete checkout, `mise run check-distribution` uses the
 [host distribution plan](sdk-tooling.toml) and the
 [independent Cargo consumer](fixtures/consumers/rust/src/main.rs) to verify
-the exact Git commit on macOS or Windows x64. The macOS plan also checks Rust
-formatting, unused dependencies, and GitHub Actions workflows. The Windows check
-requires the Visual Studio x64 C++ tools.
+the exact Git commit on macOS or Windows x64. Both consumer modes exercise
+the same synthetic licensing lifecycle. The portable mode verifies that only
+the `software-licensing` crate is selected from the SDK. The native mode also
+includes `software-licensing-storage` and verifies that both storage adapters
+reject invalid arguments before accessing storage. The macOS plan also checks
+Rust formatting, unused dependencies, and GitHub Actions workflows. The Windows
+check requires the Visual Studio x64 C++ tools.
 
 ## License
 
