@@ -170,7 +170,8 @@ effect.
 
 The native adapters in `software-licensing-storage` provide `load()`,
 `save(&[u8])`, and `delete()` on their own platform and accept up to 1 MiB of
-plaintext. Stage the loaded bytes when restoring. For a persistence effect,
+plaintext. Both return `Option<Zeroizing<Vec<u8>>>` from a successful load.
+Stage the loaded bytes when restoring. For a persistence effect,
 encode the record and call `save(&bytes)`. Complete the effect as failed if
 either step fails. `delete()` removes the local record. Use session deactivation
 to release a provider instance.

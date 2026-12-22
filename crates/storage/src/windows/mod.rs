@@ -1,6 +1,7 @@
 //! User-scoped Windows secure storage adapter.
 use software_licensing::{ErrorCode, Failure, MAX_BYTES, identifier};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 /// One host-owned directory and namespace. DPAPI binds data to the current user;
 /// the namespace is additional entropy, not a secret or machine fingerprint.
@@ -19,7 +20,8 @@ impl WindowsLicenseStorage {
             namespace: identifier(namespace)?,
         })
     }
-    pub fn load(&self) -> Result<Option<Vec<u8>>, Failure> {
+    /// Returns the original bytes. Only a missing file returns `None`.
+    pub fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
         native::load(&self.directory, &self.namespace)
     }
     pub fn save(&self, bytes: &[u8]) -> Result<(), Failure> {
@@ -57,7 +59,7 @@ mod temporary {
 #[cfg(not(windows))]
 mod native {
     use super::*;
-    pub fn load(_: &Path, _: &str) -> Result<Option<Vec<u8>>, Failure> {
+    pub fn load(_: &Path, _: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
         Err(Failure::new(ErrorCode::UnsupportedPlatform))
     }
     pub fn save(_: &Path, _: &str, _: &[u8]) -> Result<(), Failure> {
@@ -174,7 +176,7 @@ mod native {
         }
         Ok(output)
     }
-    pub fn load(directory: &Path, namespace: &str) -> Result<Option<Vec<u8>>, Failure> {
+    pub fn load(directory: &Path, namespace: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
         check_directory(directory)?;
         let path = directory.join(NAME);
         check_file(&path)?;
@@ -195,7 +197,7 @@ mod native {
         if bytes.len() > MAX_BYTES {
             return Err(failure());
         }
-        Ok(Some(bytes.to_vec()))
+        Ok(Some(Zeroizing::new(bytes.to_vec())))
     }
     pub fn save(directory: &Path, namespace: &str, bytes: &[u8]) -> Result<(), Failure> {
         check_directory(directory)?;

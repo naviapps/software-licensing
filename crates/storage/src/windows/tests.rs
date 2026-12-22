@@ -72,9 +72,10 @@ fn native_save_replaces_target_and_round_trips_dpapi() {
             .unwrap();
 
     storage.save(b"original").unwrap();
-    assert_eq!(storage.load().unwrap().unwrap(), b"original");
+    let original: Zeroizing<Vec<u8>> = storage.load().unwrap().unwrap();
+    assert_eq!(original.as_slice(), b"original");
     storage.save(b"replacement").unwrap();
-    assert_eq!(storage.load().unwrap().unwrap(), b"replacement");
+    assert_eq!(storage.load().unwrap().unwrap().as_slice(), b"replacement");
     assert_eq!(directory.path().read_dir().unwrap().count(), 1);
 }
 
@@ -89,7 +90,7 @@ fn native_storage_preserves_opaque_bytes_and_rejects_the_wrong_namespace() {
     let marker = b"synthetic-storage-payload";
     let target = directory.path().join("license.dpapi");
 
-    assert_eq!(storage.load().unwrap(), None);
+    assert!(storage.load().unwrap().is_none());
     storage.save(record).unwrap();
     let ciphertext = fs::read(&target).unwrap();
     assert!(
@@ -103,11 +104,11 @@ fn native_storage_preserves_opaque_bytes_and_rejects_the_wrong_namespace() {
         ErrorCode::StorageFailure
     );
     assert_eq!(fs::read(&target).unwrap(), ciphertext);
-    assert_eq!(storage.load().unwrap().as_deref(), Some(record.as_slice()));
+    assert_eq!(storage.load().unwrap().unwrap().as_slice(), record);
 
     storage.delete().unwrap();
     storage.delete().unwrap();
-    assert_eq!(storage.load().unwrap(), None);
+    assert!(storage.load().unwrap().is_none());
 }
 
 #[cfg(windows)]
@@ -135,7 +136,7 @@ fn native_replacement_failure_preserves_ciphertext_and_cleans_owned_file() {
         ErrorCode::StorageFailure
     );
     assert_eq!(fs::read(&target).unwrap(), original);
-    assert_eq!(storage.load().unwrap().unwrap(), b"original");
+    assert_eq!(storage.load().unwrap().unwrap().as_slice(), b"original");
     assert_eq!(directory.path().read_dir().unwrap().count(), 1);
     drop(lock);
 }
